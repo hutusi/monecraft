@@ -412,6 +412,43 @@ describe("connectNetworkSession", () => {
     session.dispose();
   }, 10000);
 
+  /** Drops a session, then has the server refuse the reconnect's handshake with `code`. */
+  async function refusedWhileReconnecting(code: number, reason: string) {
+    const { make, instances } = socketFactory();
+    const refusing = (url: string) => {
+      const socket = make(url);
+      if (instances.length > 1) instances.at(-1)!.send = () => instances.at(-1)!.emitClose(code, reason);
+      return socket;
+    };
+    const details: Array<string | undefined> = [];
+    const session = await connectNetworkSession(
+      "ws://game",
+      "ticket-1",
+      { onStatus: (_status, detail) => void details.push(detail) },
+      { makeSocket: refusing, reconnect: async () => ({ url: "ws://game", ticket: "ticket-2" }), worldSize: SMALL }
+    );
+    await pushWorldSync(instances[0], worldSync(WELCOME.players));
+    instances[0].emitClose(1006);
+    await new Promise((resolve) => setTimeout(resolve, 1100));
+    expect(instances.length).toBe(2);
+    return { session, detail: details.at(-1) };
+  }
+
+  test("a reconnect refused for good stops there and says why", async () => {
+    const { session, detail } = await refusedWhileReconnecting(4006, "this world's save can't be read");
+    expect(session.status()).toBe("closed");
+    expect(detail).toBe("4006 this world's save can't be read");
+    session.dispose();
+  }, 10000);
+
+  // A server draining for a deploy answers "no room available" to everyone; the
+  // next rung reaches its replacement.
+  test("a reconnect that finds no room keeps trying", async () => {
+    const { session } = await refusedWhileReconnecting(4002, "no room available");
+    expect(session.status()).toBe("reconnecting");
+    session.dispose();
+  }, 10000);
+
   // Browsers fire error THEN close for an abnormal drop. Both used to call the
   // close handler, so a single failure burned two rungs of the ladder, minted
   // two tickets, and raced two handshakes.

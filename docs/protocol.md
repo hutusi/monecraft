@@ -136,6 +136,11 @@ path (a client that's still connected but suspects drift asks for a fresh
 world-sync + keyframe). Fatal closes are not retried; after the ladder is
 exhausted the client shows the disconnect modal.
 
+A rung can also be **refused** before its `welcome`. Only `4001`, `4003` and
+`4006` end the ladder there. `4002` doesn't, although it is fatal to a live
+session: a server draining for a redeploy has no room for anyone, and the next
+rung reaches its replacement. Nor does `4000`, since each rung mints a new ticket.
+
 ## Version bump & rollout
 
 `PROTOCOL_VERSION` is compiled into both sides, and a mismatch is a **fatal**

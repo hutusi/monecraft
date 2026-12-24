@@ -87,6 +87,24 @@ export type NetworkSessionOptions = {
 /** Closes we don't retry: the door said no, or we'd just be kicked again. */
 const FATAL_CLOSES = new Set<number>([CLOSE_BAD_TICKET, CLOSE_PROTOCOL_MISMATCH, CLOSE_ROOM_FULL, CLOSE_KICKED, CLOSE_WORLD_FAULT, CLOSE_SLOW_CLIENT]);
 
+/**
+ * The refusals that end a reconnect. Fewer than FATAL_CLOSES, because the ladder
+ * exists for a server on its way out or back: one that is draining for a deploy
+ * answers "no room available" to everyone, and the next rung reaches its
+ * replacement. A bad ticket is retried too, since every rung mints a new one.
+ */
+const FATAL_REFUSALS = new Set<number>([CLOSE_PROTOCOL_MISMATCH, CLOSE_KICKED, CLOSE_WORLD_FAULT]);
+
+/** The server closed the socket instead of welcoming it. */
+class RefusedError extends Error {
+  constructor(
+    readonly code: number,
+    readonly reason: string
+  ) {
+    super(`refused: ${code} ${reason}`);
+  }
+}
+
 /** Commands that never leave the client: pure presentation on the replica. */
 const LOCAL_COMMANDS = new Set<Command["type"]>(["toggleInventory", "toggleAdvancements", "toggleDebug", "toggleCameraView", "pause", "resume"]);
 
@@ -284,7 +302,7 @@ export async function connectNetworkSession(
       }, HANDSHAKE_TIMEOUT_MS);
       socket.onopen = () => socket.send(encodeClientMessage({ t: "hello", ticket: currentTicket, protocol: PROTOCOL_VERSION }));
       socket.onerror = () => reject(new Error("connection failed"));
-      socket.onclose = (event) => reject(new Error(`refused: ${event.code} ${event.reason}`));
+      socket.onclose = (event) => reject(new RefusedError(event.code, event.reason));
       socket.onmessage = (event) => {
         const message = decodeServerFrame(event.data);
         if (message?.t === "welcome") {
@@ -878,8 +896,10 @@ export async function connectNetworkSession(
       applyRoster(resumed.players);
       reconnectAttempt = 0;
       setStatus("syncing");
-    } catch {
-      scheduleReconnect();
+    } catch (error) {
+      if (disposed) return;
+      if (error instanceof RefusedError && FATAL_REFUSALS.has(error.code)) setStatus("closed", `${error.code} ${error.reason}`);
+      else scheduleReconnect();
     }
   }
 
