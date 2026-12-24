@@ -1,0 +1,41 @@
+{
+  "cli_version": "0.7.5",
+  "checkpoint_id": "2c67d50a3329",
+  "strategy": "manual-commit",
+  "branch": "feat/fast-robust-elegant",
+  "checkpoints_count": 0,
+  "files_touched": [
+    "CHANGELOG.md",
+    "components/GameShell.tsx",
+    "components/WorldSaveGate.test.tsx",
+    "components/WorldSaveGate.tsx",
+    "components/menu/WorldUnreadable.tsx",
+    "docs/online.md",
+    "docs/save-format.md",
+    "docs/testing.md",
+    "lib/game/cloudSaves.test.ts",
+    "lib/game/cloudSaves.ts",
+    "lib/game/idbKv.test.ts",
+    "lib/game/idbKv.ts",
+    "lib/game/save.test.ts",
+    "lib/game/save.ts",
+    "lib/game/saveStore.test.ts",
+    "lib/game/saveStore.ts",
+    "lib/game/useMinecraftGame.ts"
+  ],
+  "sessions": [
+    {
+      "metadata": "/2c/67d50a3329/0/metadata.json",
+      "transcript": "/2c/67d50a3329/0/full.jsonl",
+      "content_hash": "/2c/67d50a3329/0/content_hash.txt",
+      "prompt": "/2c/67d50a3329/0/prompt.txt"
+    }
+  ],
+  "token_usage": {
+    "input_tokens": 78,
+    "cache_creation_tokens": 506904,
+    "cache_read_tokens": 7655452,
+    "output_tokens": 89502,
+    "api_call_count": 37
+  }
+}
