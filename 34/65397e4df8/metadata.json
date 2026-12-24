@@ -1,0 +1,45 @@
+{
+  "cli_version": "0.7.5",
+  "checkpoint_id": "3465397e4df8",
+  "strategy": "manual-commit",
+  "branch": "feat/fast-robust-elegant",
+  "checkpoints_count": 0,
+  "files_touched": [
+    "CHANGELOG.md",
+    "app/base.css",
+    "app/error.tsx",
+    "app/global-error.tsx",
+    "app/hud.css",
+    "app/menu.css",
+    "components/GameShell.tsx",
+    "components/LoadingCover.test.tsx",
+    "components/LoadingCover.tsx",
+    "components/MinecraftGame.tsx",
+    "components/WorldSaveGate.tsx",
+    "components/game/GameCrashed.test.tsx",
+    "components/game/GameCrashed.tsx",
+    "components/menu/ErrorScreen.tsx",
+    "docs/architecture.md",
+    "docs/testing.md",
+    "e2e/helpers.ts",
+    "e2e/resilience.e2e.ts",
+    "lib/game/activeSession.ts",
+    "lib/game/render/GameRenderer.ts",
+    "lib/game/useMinecraftGame.ts"
+  ],
+  "sessions": [
+    {
+      "metadata": "/34/65397e4df8/0/metadata.json",
+      "transcript": "/34/65397e4df8/0/full.jsonl",
+      "content_hash": "/34/65397e4df8/0/content_hash.txt",
+      "prompt": ""
+    }
+  ],
+  "token_usage": {
+    "input_tokens": 0,
+    "cache_creation_tokens": 0,
+    "cache_read_tokens": 0,
+    "output_tokens": 0,
+    "api_call_count": 0
+  }
+}
