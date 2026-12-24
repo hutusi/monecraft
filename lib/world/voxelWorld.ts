@@ -21,12 +21,12 @@ export class VoxelWorld {
   /**
    * Per-voxel light, packed (skyLight << 4) | blockLight, 0..15 each. A DERIVED
    * cache (never serialized): computeFullLight bakes it from blocks at load and
-   * applyEdit patches it on block edits — see lighting.ts. Starts dark; the
-   * engine bakes it once the block grid is final. Renderer-only: a headless
-   * engine replaces it with a zero-length array (getSky/getBlockLight then
-   * read 0, which nothing server-side consumes).
+   * applyEdit patches it on block edits — see lighting.ts. EMPTY (zero-length,
+   * so getSky/getBlockLight read 0) until the engine bakes it once the block
+   * grid is final: the bake allocates its own ~39 MB, and a headless engine
+   * never bakes at all — nothing server-side reads light.
    */
-  light: Uint8Array;
+  light: Uint8Array = new Uint8Array(0);
 
   constructor(sizeX = WORLD_SIZE_X, sizeY = WORLD_SIZE_Y, sizeZ = WORLD_SIZE_Z, seed = 1337) {
     this.sizeX = sizeX;
@@ -34,7 +34,6 @@ export class VoxelWorld {
     this.sizeZ = sizeZ;
     this.seed = seed;
     this.blocks = new Uint8Array(sizeX * sizeY * sizeZ);
-    this.light = new Uint8Array(sizeX * sizeY * sizeZ);
   }
 
   index(x: number, y: number, z: number): number {

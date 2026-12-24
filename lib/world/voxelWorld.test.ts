@@ -60,16 +60,16 @@ describe("VoxelWorld data structure", () => {
     expect(world.highestSolidY(2, 2)).toBe(1);
   });
 
-  test("light field is allocated per voxel and starts dark", () => {
+  test("the light field is empty, and reads dark, until it is baked", () => {
     const world = new VoxelWorld(8, 6, 4, 1);
-    expect(world.light).toHaveLength(8 * 6 * 4);
-    expect(world.light.every((v) => v === 0)).toBe(true);
+    expect(world.light).toHaveLength(0);
     expect(world.getSky(3, 3, 3)).toBe(0);
     expect(world.getBlockLight(3, 3, 3)).toBe(0);
   });
 
   test("sky and block light pack into separate nibbles and read back", () => {
     const world = new VoxelWorld(8, 8, 8, 1);
+    world.light = new Uint8Array(world.blocks.length); // unbaked worlds carry none
     world.light[world.index(2, 3, 4)] = (12 << 4) | 7;
     expect(world.getSky(2, 3, 4)).toBe(12);
     expect(world.getBlockLight(2, 3, 4)).toBe(7);

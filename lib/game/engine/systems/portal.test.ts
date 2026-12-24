@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import * as THREE from "three";
 import { EYE_HEIGHT } from "@/lib/game/config";
-import { BlockId, VoxelWorld } from "@/lib/world";
+import { BlockId, computeFullLight, VoxelWorld } from "@/lib/world";
 import { createBlockChangeTracker } from "@/lib/game/engine/blockChanges";
 import { createPlayerTimers, type GameEvent, type GameState, type PlayerState } from "@/lib/game/engine/state";
 import { clearAttachedPortal, ensureArrivalPortal, findPortalFrame, fillPortalFrame, tickPortalDwell, tryIgnitePortal } from "@/lib/game/engine/systems/portal";
@@ -37,6 +37,7 @@ function makeWorld(): VoxelWorld {
 }
 
 function makeState(world: VoxelWorld, slots: InventorySlot[], playerPos: THREE.Vector3): { state: GameState; player: PlayerState; events: GameEvent[] } {
+  world.light = computeFullLight(world); // as at boot — edits only patch a baked field
   const player = {
     id: "local",
     position: playerPos,

@@ -358,7 +358,7 @@ export class GameEngine {
     // Only the renderer's mesher reads it, so a headless engine (a server room)
     // skips both the full-world BFS bake and the ~39 MB allocation — that
     // saving is what lets a room hold an engine per dimension on the same VM.
-    world.light = this.headless ? new Uint8Array(0) : computeFullLight(world);
+    if (!this.headless) world.light = computeFullLight(world);
 
     const firstSpawn =
       dimension === "nether"

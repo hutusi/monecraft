@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import * as THREE from "three";
-import { BlockId, VoxelWorld } from "@/lib/world";
+import { BlockId, computeFullLight, VoxelWorld } from "@/lib/world";
 import { EYE_HEIGHT, PET_FIGHT_RANGE, PET_TAMED_HP } from "@/lib/game/config";
 import { createEmptySlot, createSlot } from "@/lib/game/items";
 import { countsById } from "@/lib/game/inventory";
@@ -167,6 +167,7 @@ describe("tryUseHeldItem — buckets", () => {
       selectedSlot: 0,
       inventory: slots
     } as unknown as PlayerState;
+    world.light = computeFullLight(world); // as at boot — edits only patch a baked field
     const events: GameEvent[] = [];
     const state = {
       world,
@@ -274,6 +275,7 @@ describe("tryUseHeldItem — quenching lava", () => {
       selectedSlot: 0,
       inventory: slots
     } as unknown as PlayerState;
+    world.light = computeFullLight(world); // as at boot — edits only patch a baked field
     const events: GameEvent[] = [];
     const state = {
       world,
