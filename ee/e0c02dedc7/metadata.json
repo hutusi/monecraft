@@ -6,6 +6,7 @@
   "checkpoints_count": 0,
   "files_touched": [
     "app/join/layout.tsx",
+    "docs/testing.md",
     "e2e/menu.e2e.ts"
   ],
   "sessions": [
@@ -17,10 +18,10 @@
     }
   ],
   "token_usage": {
-    "input_tokens": 0,
-    "cache_creation_tokens": 0,
-    "cache_read_tokens": 0,
-    "output_tokens": 0,
-    "api_call_count": 0
+    "input_tokens": 4,
+    "cache_creation_tokens": 8723,
+    "cache_read_tokens": 617131,
+    "output_tokens": 1950,
+    "api_call_count": 2
   }
 }
