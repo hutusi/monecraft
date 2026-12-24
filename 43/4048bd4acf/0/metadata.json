@@ -1,0 +1,52 @@
+{
+  "cli_version": "0.7.5",
+  "checkpoint_id": "434048bd4acf",
+  "session_id": "558c93f1-d5ef-4cf9-b587-b400423ca14c",
+  "strategy": "manual-commit",
+  "created_at": "2026-12-24T16:37:09.593371Z",
+  "branch": "feat/fast-robust-elegant",
+  "checkpoints_count": 0,
+  "files_touched": [
+    "CHANGELOG.md",
+    "docs/architecture.md",
+    "docs/testing.md",
+    "docs/tuning.md",
+    "lib/game/config.ts",
+    "lib/game/engine/blockChanges.ts",
+    "lib/game/render/GameRenderer.ts",
+    "lib/game/render/chunkMeshes.test.ts",
+    "lib/game/render/chunkMeshes.ts",
+    "lib/game/render/minimap.test.ts",
+    "lib/game/render/minimap.ts",
+    "lib/game/useMinecraftGame.ts",
+    "lib/world/chunks.test.ts",
+    "lib/world/chunks.ts",
+    "lib/world/index.ts",
+    "lib/world/lighting.ts",
+    "lib/world/voxelWorld.ts"
+  ],
+  "agent": "Claude Code",
+  "model": "claude-opus-5-6",
+  "turn_id": "3565362ba208",
+  "checkpoint_transcript_start": 1475,
+  "transcript_lines_at_start": 1475,
+  "token_usage": {
+    "input_tokens": 2,
+    "cache_creation_tokens": 10200,
+    "cache_read_tokens": 136956,
+    "output_tokens": 4681,
+    "api_call_count": 1
+  },
+  "initial_attribution": {
+    "calculated_at": "2026-12-24T16:37:09.469231Z",
+    "agent_lines": 623,
+    "agent_removed": 110,
+    "human_added": 0,
+    "human_modified": 0,
+    "human_removed": 0,
+    "total_committed": 623,
+    "total_lines_changed": 733,
+    "agent_percentage": 100,
+    "metric_version": 2
+  }
+}

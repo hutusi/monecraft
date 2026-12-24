@@ -1,0 +1,41 @@
+{
+  "cli_version": "0.7.5",
+  "checkpoint_id": "434048bd4acf",
+  "strategy": "manual-commit",
+  "branch": "feat/fast-robust-elegant",
+  "checkpoints_count": 0,
+  "files_touched": [
+    "CHANGELOG.md",
+    "docs/architecture.md",
+    "docs/testing.md",
+    "docs/tuning.md",
+    "lib/game/config.ts",
+    "lib/game/engine/blockChanges.ts",
+    "lib/game/render/GameRenderer.ts",
+    "lib/game/render/chunkMeshes.test.ts",
+    "lib/game/render/chunkMeshes.ts",
+    "lib/game/render/minimap.test.ts",
+    "lib/game/render/minimap.ts",
+    "lib/game/useMinecraftGame.ts",
+    "lib/world/chunks.test.ts",
+    "lib/world/chunks.ts",
+    "lib/world/index.ts",
+    "lib/world/lighting.ts",
+    "lib/world/voxelWorld.ts"
+  ],
+  "sessions": [
+    {
+      "metadata": "/43/4048bd4acf/0/metadata.json",
+      "transcript": "/43/4048bd4acf/0/full.jsonl",
+      "content_hash": "/43/4048bd4acf/0/content_hash.txt",
+      "prompt": ""
+    }
+  ],
+  "token_usage": {
+    "input_tokens": 2,
+    "cache_creation_tokens": 10200,
+    "cache_read_tokens": 136956,
+    "output_tokens": 4681,
+    "api_call_count": 1
+  }
+}
