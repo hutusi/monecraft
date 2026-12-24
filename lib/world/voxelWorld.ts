@@ -1,4 +1,5 @@
 import { BiomeId, BlockId, WORLD_SIZE_X, WORLD_SIZE_Y, WORLD_SIZE_Z } from "./blocks";
+import { ChunkRevisions } from "./chunks";
 import { isDoorBlock } from "./doors";
 import { isRailBlock } from "./rails";
 import { isRedstoneOverlay } from "./redstone";
@@ -27,6 +28,8 @@ export class VoxelWorld {
    * never bakes at all — nothing server-side reads light.
    */
   light: Uint8Array = new Uint8Array(0);
+  /** Which chunks changed since they were last drawn. Moved by the edit paths, not by set() — see there. */
+  readonly chunks: ChunkRevisions;
 
   constructor(sizeX = WORLD_SIZE_X, sizeY = WORLD_SIZE_Y, sizeZ = WORLD_SIZE_Z, seed = 1337) {
     this.sizeX = sizeX;
@@ -34,6 +37,7 @@ export class VoxelWorld {
     this.sizeZ = sizeZ;
     this.seed = seed;
     this.blocks = new Uint8Array(sizeX * sizeY * sizeZ);
+    this.chunks = new ChunkRevisions(sizeX, sizeZ);
   }
 
   index(x: number, y: number, z: number): number {
@@ -49,6 +53,11 @@ export class VoxelWorld {
     return this.blocks[this.index(x, y, z)];
   }
 
+  /**
+   * Raw write, for building a world. It neither relights nor marks the chunk
+   * changed: once the world is live, every edit goes through the engine's
+   * blockChanges tracker, which does both (and records the save delta).
+   */
   set(x: number, y: number, z: number, block: BlockId): void {
     if (!this.inBounds(x, y, z)) return;
     this.blocks[this.index(x, y, z)] = block;

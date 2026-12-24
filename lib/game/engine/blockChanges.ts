@@ -46,11 +46,12 @@ export function createBlockChangeTracker(world: VoxelWorld): BlockChangeTracker 
       const idx = world.index(x, y, z);
       if (!baselineByIndex.has(idx)) baselineByIndex.set(idx, world.get(x, y, z));
       const prev = editJournal.get(idx)?.prev ?? world.get(x, y, z);
+      if (world.get(x, y, z) !== block) world.chunks.touch(x, z);
       world.set(x, y, z, block);
       // Patch lighting locally now the block changed. This is the single
       // chokepoint for every gameplay edit (mining, doors, farming, crop
       // growth), so each one relights without the renderer doing anything; the
-      // load path (applySavedChanges) bypasses this and the full bake covers it.
+      // load path (applySavedChanges) relights in its own way.
       // A headless engine carries no light cache (zero-length — nothing reads
       // light server-side), so there is nothing to patch.
       if (world.light.length !== 0) applyEdit(world, world.light, x, y, z);
@@ -77,6 +78,7 @@ export function createBlockChangeTracker(world: VoxelWorld): BlockChangeTracker 
         if (!baselineByIndex.has(idx)) baselineByIndex.set(idx, current);
         changedBlocks.set(idx, block);
         if (current === block) continue; // a resync mostly repeats what the replica already has
+        world.chunks.touch(x, z);
         if (world.light.length === 0) world.set(x, y, z, block as BlockId);
         else relight.push([x, y, z, block as BlockId]);
       }
@@ -87,7 +89,10 @@ export function createBlockChangeTracker(world: VoxelWorld): BlockChangeTracker 
         world.set(x, y, z, block);
         if (!rebake) applyEdit(world, world.light, x, y, z);
       }
-      if (rebake) world.light = computeFullLight(world);
+      if (rebake) {
+        world.light = computeFullLight(world);
+        world.chunks.touchAll();
+      }
     },
 
     changes() {

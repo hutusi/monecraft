@@ -129,9 +129,13 @@ function getChannel(light: Uint8Array, idx: number, sky: boolean): number {
   return sky ? light[idx] >> SKY_SHIFT : light[idx] & BLOCK_MASK;
 }
 
-function setChannel(light: Uint8Array, idx: number, value: number, sky: boolean): void {
+/** Writes one channel; `before`, when given, keeps each cell's value from before its first write. */
+function setChannel(light: Uint8Array, idx: number, value: number, sky: boolean, before?: LightBefore): void {
+  if (before && !before.has(idx)) before.set(idx, light[idx]);
   light[idx] = sky ? (value << SKY_SHIFT) | (light[idx] & BLOCK_MASK) : (light[idx] & SKY_MASK) | value;
 }
+
+type LightBefore = Map<number, number>;
 
 /**
  * Bake both light channels for the whole world from world.blocks. Returns a
@@ -204,29 +208,34 @@ export function computeFullLight(world: VoxelWorld): Uint8Array {
  * reflect the edit. Uses the standard remove-then-refill flood, which visits
  * only the cells the edit actually changed — cheap for a normal edit, and
  * bounded by the shaft depth when a column is capped or opened.
+ *
+ * Marks the chunks whose light came out different. Compared at the end rather
+ * than on every write, because the flood tears down and rebuilds many cells to
+ * the value they had — digging in daylight rewrites dozens and changes none.
  */
 export function applyEdit(world: VoxelWorld, light: Uint8Array, x: number, y: number, z: number): void {
   if (!world.inBounds(x, y, z)) return;
   const idx = world.index(x, y, z);
+  const before: LightBefore = new Map();
   const block = world.blocks[idx] as BlockId;
 
   // Block light: drop the cell, remove what it had lit, then refill from any
   // surviving sources plus the new block's own emission.
   const oldBlock = light[idx] & BLOCK_MASK;
-  setChannel(light, idx, 0, false);
-  const blockRefill = removeChannel(world, light, idx, oldBlock, false);
+  setChannel(light, idx, 0, false, before);
+  const blockRefill = removeChannel(world, light, idx, oldBlock, false, before);
   const emit = emission(block);
   if (emit > 0) {
-    setChannel(light, idx, emit, false);
+    setChannel(light, idx, emit, false, before);
     blockRefill.push(idx);
   }
-  flood(world, light, blockRefill, false);
+  flood(world, light, blockRefill, false, before);
 
   // Sky light: same dance. The removal honors the sunlight rule, so capping a
   // clear column cascades the shadow straight down it.
   const oldSky = light[idx] >> SKY_SHIFT;
-  setChannel(light, idx, 0, true);
-  const skyRefill = removeChannel(world, light, idx, oldSky, true);
+  setChannel(light, idx, 0, true, before);
+  const skyRefill = removeChannel(world, light, idx, oldSky, true, before);
   // The open sky above the world is an implicit sunlight source the in-bounds
   // remove/refill can't discover. When the edited cell is in the top layer and
   // now transmits, reseed its direct sunlight (matching the bake's column pass)
@@ -234,11 +243,15 @@ export function applyEdit(world: VoxelWorld, light: Uint8Array, x: number, y: nu
   if (y === world.sizeY - 1 && !isLightBlocker(block)) {
     const seed = MAX_LIGHT - opacity(block);
     if (seed > skyLightAt(light, idx)) {
-      setChannel(light, idx, seed, true);
+      setChannel(light, idx, seed, true, before);
       skyRefill.push(idx);
     }
   }
-  flood(world, light, skyRefill, true);
+  flood(world, light, skyRefill, true, before);
+
+  for (const [cell, was] of before) {
+    if (light[cell] !== was) world.chunks.touch(cell % world.sizeX, Math.floor(cell / world.sizeX) % world.sizeZ);
+  }
 }
 
 /**
@@ -248,7 +261,7 @@ export function applyEdit(world: VoxelWorld, light: Uint8Array, x: number, y: nu
  * sunlight rule: a downward neighbor still at full strength was lit by the
  * column above, so it is torn down too.
  */
-function removeChannel(world: VoxelWorld, light: Uint8Array, startIdx: number, startLevel: number, sky: boolean): number[] {
+function removeChannel(world: VoxelWorld, light: Uint8Array, startIdx: number, startLevel: number, sky: boolean, before: LightBefore): number[] {
   const { sizeX, sizeZ } = world;
   const layer = sizeX * sizeZ;
   const refill: number[] = [];
@@ -282,7 +295,7 @@ function removeChannel(world: VoxelWorld, light: Uint8Array, startIdx: number, s
       // cascade; otherwise it has an independent source the refill spreads from.
       const wouldGive = propagated(level, d === DOWN, nb, sky);
       if (nl !== 0 && nl <= wouldGive) {
-        setChannel(light, nidx, 0, sky);
+        setChannel(light, nidx, 0, sky, before);
         idxQueue.push(nidx);
         levelQueue.push(nl);
       } else if (nl > wouldGive && nl > 0) {
@@ -300,7 +313,7 @@ function removeChannel(world: VoxelWorld, light: Uint8Array, startIdx: number, s
  * propagating straight down stays at full strength (sunlight). Level 1 is where
  * light ends: it never spreads, not even down, where the step would be free.
  */
-function flood(world: VoxelWorld, light: Uint8Array, queue: number[], sky: boolean): void {
+function flood(world: VoxelWorld, light: Uint8Array, queue: number[], sky: boolean, before?: LightBefore): void {
   const { blocks, sizeX, sizeZ } = world;
   const layer = sizeX * sizeZ;
   const spread = (from: number, to: number, down: boolean): void => {
@@ -308,7 +321,7 @@ function flood(world: VoxelWorld, light: Uint8Array, queue: number[], sky: boole
     if (OPACITY[nb] >= OPAQUE) return;
     const target = propagated(getChannel(light, from, sky), down, nb, sky);
     if (target > getChannel(light, to, sky)) {
-      setChannel(light, to, target, sky);
+      setChannel(light, to, target, sky, before);
       queue.push(to);
     }
   };

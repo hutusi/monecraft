@@ -570,7 +570,6 @@ export function useMinecraftGame(opts: UseMinecraftGameOptions) {
 
       online?.afterFrame(now);
       if (!minimap && minimapNodeRef.current) minimap = createMinimapRenderer(minimapNodeRef.current);
-      // The minimap must read worldMeshDirty before renderer.sync clears it.
       minimap?.sync(gameEngine.state, now);
       renderer.sync(gameEngine.state, now);
       audio.sync(gameEngine.state, frameSeconds);
