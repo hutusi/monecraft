@@ -342,7 +342,9 @@ closed`). An error while joining or handling a frame is logged and closes that
 - A tick that throws costs that room one tick. After `MAX_FAILED_TICKS` in a row
   the registry **retires** the room: closed with `4006` and deliberately not
   persisted, so the next join loads the last good save (≤60 s old) rather than
-  the state that broke it.
+  the state that broke it. If that save is still being written, the join waits
+  for it: loading past it would read the older world, whose next persist would
+  then replace the newer one.
 - A stored save that exists but can't be read refuses the join with `4006`. It
   never loads as "no save", because the fresh room would persist over it.
 

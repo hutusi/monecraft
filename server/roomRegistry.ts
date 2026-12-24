@@ -16,6 +16,8 @@ const IDLE_EVICT_MS = 5 * 60 * 1000;
 export class RoomRegistry {
   private readonly rooms = new Map<string, Room>();
   private readonly loading = new Map<string, Promise<Room | null>>();
+  /** Retired rooms whose last store hasn't settled: their world can't load yet. */
+  private readonly retiring = new Map<string, Promise<void>>();
   private sweeper: ReturnType<typeof setInterval> | null = null;
   /** Set by shutdownAll: no new loads, so the drain there has a fixed set to await. */
   private shuttingDown = false;
@@ -53,6 +55,9 @@ export class RoomRegistry {
     if (this.rooms.size + this.loading.size >= this.maxRooms) return null;
 
     const promise = (async (): Promise<Room | null> => {
+      // Loading past a retired room's unfinished store would read the older
+      // world, and this room's next persist would then replace the newer one.
+      await this.retiring.get(worldId);
       const record = await this.persistence.loadWorld(worldId);
       if (!record) return null;
       const room = new Room(record, this.persistence, this.now);
@@ -67,7 +72,8 @@ export class RoomRegistry {
   /**
    * Drops a room whose simulation keeps failing. Deliberately NOT persisted: the
    * state that breaks every tick would come back with the next load, while the
-   * last interval persist is at most a minute old and ran fine. The close code is
+   * last interval persist is at most a minute old and ran fine. If that one is
+   * still being written, the world stays closed until it lands. The close code is
    * fatal so clients don't reconnect in a loop that reloads (and re-breaks) the
    * world every few seconds on the thread all rooms share.
    */
@@ -75,13 +81,13 @@ export class RoomRegistry {
     if (this.rooms.get(worldId) !== room) return;
     console.error(`room ${worldId} retired after repeated tick failures`);
     this.rooms.delete(worldId);
-    try {
-      room.stop(CLOSE_WORLD_FAULT, "this world stopped working; rejoin to load its last save");
-    } catch (err) {
-      // stop() closes every socket first; a broken engine can still throw while
+    const settled = room
+      .abandon(CLOSE_WORLD_FAULT, "this world stopped working; rejoin to load its last save")
+      // Every socket is closed first; a broken engine can still throw while
       // giving its players up, and nobody is left who needs that to succeed.
-      console.error(`room ${worldId} did not stop cleanly:`, err);
-    }
+      .catch((err) => console.error(`room ${worldId} did not stop cleanly:`, err))
+      .finally(() => this.retiring.delete(worldId));
+    this.retiring.set(worldId, settled);
   }
 
   /** A currently-loaded room, or null (admin endpoints operate on live rooms only, never load one). */
@@ -120,6 +126,7 @@ export class RoomRegistry {
         // post-session state postdates the snapshot we just took. Evicting now
         // would drop that state and bypass the idle grace period.
         if (this.shuttingDown) return;
+        if (this.rooms.get(worldId) !== room) continue; // retired meanwhile
         if (!this.isIdleFor(room)) continue;
         this.rooms.delete(worldId);
         room.stop();
@@ -151,6 +158,7 @@ export class RoomRegistry {
       rooms.map((room) => room.shutdown()),
       "shutdown"
     );
+    await settleAll([...this.retiring.values()], "last store"); // exiting now would cut it off
   }
 }
 

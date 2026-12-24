@@ -187,6 +187,8 @@ export class Room {
   private tickCount = 0;
   /** Consecutive ticks that threw (see guardedTick). */
   private failedTicks = 0;
+  /** Set by abandon(): this room's state must never be stored again. */
+  private abandoned = false;
   /**
    * Marks state a store must not miss. It is NOT the whole trigger: an occupied
    * room persists on the interval regardless (see tick()), because only five
@@ -709,6 +711,22 @@ export class Room {
   }
 
   /**
+   * Stops for good without a final save: the simulation is broken, so its state
+   * isn't worth keeping. A store already under way was composed before that and
+   * is left to finish; this resolves once it has, because until then the
+   * database still holds the older world. No other store starts.
+   */
+  async abandon(code: number, reason: string): Promise<void> {
+    this.abandoned = true;
+    const storing = this.storing;
+    try {
+      this.stop(code, reason);
+    } finally {
+      await storing?.catch(() => {}); // whoever asked for it reports it
+    }
+  }
+
+  /**
    * Persists the full world, coalescing with any store already in flight.
    *
    * One store runs at a time: composing + gzipping a whole world is expensive,
@@ -720,6 +738,7 @@ export class Room {
    * this and be sure the final state is down.
    */
   async persist(): Promise<void> {
+    if (this.abandoned) return;
     if (this.storing) {
       this.storeAgain = true;
       return this.storing;
@@ -729,7 +748,7 @@ export class Room {
         do {
           this.storeAgain = false;
           await this.storeOnce();
-        } while (this.storeAgain);
+        } while (this.storeAgain && !this.abandoned);
       } finally {
         this.storing = null;
       }

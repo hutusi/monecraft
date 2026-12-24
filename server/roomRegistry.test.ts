@@ -1,5 +1,6 @@
 import { describe, expect, spyOn, test } from "bun:test";
 import { CLOSE_WORLD_FAULT, PROTOCOL_VERSION } from "@/lib/net/protocol";
+import { BlockId } from "@/lib/world";
 import { createMemoryPersistence } from "./persistence";
 import { RoomRegistry } from "./roomRegistry";
 
@@ -231,6 +232,52 @@ describe("RoomRegistry", () => {
       expect(persistence.blobs.has("w-broken")).toBe(false); // the last good save stands
       expect(healthy.diagnostics().tick).toBeGreaterThan(before);
     } finally {
+      logged.mockRestore();
+      await registry.shutdownAll();
+    }
+  }, 120_000);
+
+  test("a retired room's unfinished save lands before the world can load again, and is its last", async () => {
+    const persistence = createMemoryPersistence();
+    const registry = new RoomRegistry(persistence, 1); // one slot: the retired room must also give it back
+    const broken = (await registry.getOrLoad("w-saving"))!;
+    const store = persistence.storeWorld.bind(persistence);
+    const load = persistence.loadWorld.bind(persistence);
+    let release = () => {};
+    let stores = 0;
+    let loads = 0;
+    persistence.storeWorld = async (...args) => {
+      stores += 1;
+      await new Promise<void>((resolve) => (release = resolve));
+      return store(...args);
+    };
+    persistence.loadWorld = (id) => {
+      loads += 1;
+      return load(id);
+    };
+    const logged = spyOn(console, "error").mockImplementation(() => {});
+    try {
+      broken.engine.state.blockChanges.set(10, 140, 10, BlockId.Stone);
+      const saving = broken.persist();
+      const oneMore = broken.persist(); // queued behind it: would snapshot whatever the failure left
+      broken.engine.step = () => {
+        throw new Error("poisoned state");
+      };
+      for (let i = 0; i < 100 && registry.getExisting("w-saving"); i += 1) await Bun.sleep(50);
+      expect(registry.getExisting("w-saving")).toBeNull();
+      broken.engine.state.blockChanges.set(11, 140, 10, BlockId.Stone);
+
+      const rejoined = registry.getOrLoad("w-saving");
+      await Bun.sleep(20);
+      expect(loads).toBe(0); // still waiting for the write
+      release();
+      await Promise.all([saving, oneMore]);
+      const { world } = (await rejoined)!.engine.state;
+      expect(world.get(10, 140, 10)).toBe(BlockId.Stone);
+      expect(world.get(11, 140, 10)).toBe(BlockId.Air);
+      expect(stores).toBe(1);
+    } finally {
+      persistence.storeWorld = store;
       logged.mockRestore();
       await registry.shutdownAll();
     }
