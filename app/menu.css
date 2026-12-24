@@ -379,3 +379,61 @@
 .join-page .net-modal-box {
   max-width: 420px;
 }
+
+/* Loading screen: over everything while a world is built, until its first
+   frame. Opaque from its first frame (no fade-in: there is only the page
+   background behind it) and click-through, so an eager double-click still
+   starts the game underneath. */
+.world-loading {
+  position: fixed;
+  inset: 0;
+  z-index: 70;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 16px;
+  padding: 16px;
+  background: linear-gradient(180deg, #2a2d3a 0%, #15171f 100%);
+  color: var(--mc-text-light);
+  font-size: 13px;
+  text-align: center;
+  text-shadow: var(--mc-text-shadow);
+  pointer-events: none;
+}
+
+.world-loading-name {
+  max-width: 100%;
+  overflow-wrap: anywhere;
+  font-size: 22px;
+  font-weight: 700;
+}
+
+.world-loading-bar {
+  width: min(70vw, 260px);
+  height: 16px;
+  overflow: hidden;
+  background: #0b0c10;
+  border: 3px solid;
+  border-color: var(--mc-bevel-dark) var(--mc-bevel-light) var(--mc-bevel-light) var(--mc-bevel-dark);
+}
+
+/* Transform only: the browser moves it without the main thread, which is busy
+   building the world the whole time this is on screen. */
+.world-loading-bar::before {
+  content: "";
+  display: block;
+  width: 25%;
+  height: 100%;
+  background: #6abe30;
+  animation: world-loading-slide 1.6s steps(24) infinite;
+}
+
+@keyframes world-loading-slide {
+  from {
+    transform: translateX(-100%);
+  }
+  to {
+    transform: translateX(400%);
+  }
+}

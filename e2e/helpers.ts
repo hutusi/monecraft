@@ -6,7 +6,7 @@ import { WORLDGEN_VERSION } from "@/lib/game/config";
  * window.__monecraft debug handle rather than pixels — see docs/testing.md.
  */
 
-export const test = base.extend<{ gamePage: Page; touchMode: "on" | "off"; pauseOnBoot: boolean }>({
+export const test = base.extend<{ gamePage: Page; touchMode: "on" | "off"; pauseOnBoot: boolean; allowErrors: boolean }>({
   // Seeds the persisted touch preference before boot: "on" forces the touch
   // controller regardless of device detection (Playwright's hasTouch does not
   // flip `pointer: coarse`, so auto-detection can't be exercised here — it's
@@ -20,10 +20,12 @@ export const test = base.extend<{ gamePage: Page; touchMode: "on" | "off"; pause
   // canvas keeps rendering beneath it, so the fixture's triangle wait still
   // passes and __monecraft evaluates work as usual.
   pauseOnBoot: [false, { option: true }],
+  // For tests that break the game on purpose: skips the check below.
+  allowErrors: [false, { option: true }],
   // A page that has booted the game, with console errors treated as failures.
   // (The fixture continuation is named `runTest`, not Playwright's
   // conventional `use`, to avoid colliding with React's rules-of-hooks lint.)
-  gamePage: async ({ page, touchMode, pauseOnBoot }, runTest) => {
+  gamePage: async ({ page, touchMode, pauseOnBoot, allowErrors }, runTest) => {
     const errors: string[] = [];
     page.on("console", (message) => {
       if (message.type() !== "error") return;
@@ -83,7 +85,7 @@ export const test = base.extend<{ gamePage: Page; touchMode: "on" | "off"; pause
 
     await runTest(page);
 
-    expect(errors, "no console/page errors during the test").toEqual([]);
+    if (!allowErrors) expect(errors, "no console/page errors during the test").toEqual([]);
   }
 });
 

@@ -582,6 +582,10 @@ export class GameRenderer {
     this.glassMaterial.dispose();
     this.blockAtlasTexture.dispose();
     this.webgl.dispose();
+    // Give the context back now instead of whenever the canvas is collected:
+    // every world opened and portal crossed creates a new one, and past ~16 the
+    // browser starts killing the oldest, which may be the one on screen.
+    this.webgl.forceContextLoss();
     this.mount.removeChild(this.webgl.domElement);
   }
 

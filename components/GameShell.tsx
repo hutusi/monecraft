@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
+import LoadingCover from "@/components/LoadingCover";
 import MinecraftGame from "@/components/MinecraftGame";
 import WorldSaveGate from "@/components/WorldSaveGate";
 import AccountProfileSelect from "@/components/menu/AccountProfileSelect";
@@ -10,6 +11,7 @@ import ProfileSelect from "@/components/menu/ProfileSelect";
 import WelcomeScreen from "@/components/menu/WelcomeScreen";
 import WorldSelect from "@/components/menu/WorldSelect";
 import { currentUser, onlineUsed, type OnlineUser } from "@/lib/auth/client";
+import { readSessionPointer, writeSessionPointer } from "@/lib/game/activeSession";
 import { migrateLegacySave } from "@/lib/game/legacyMigration";
 import { DEFAULT_SKIN_ID, isSkinId } from "@/lib/game/playerSkins";
 import { getProfile, setActiveProfile, type Profile } from "@/lib/game/profiles";
@@ -81,38 +83,8 @@ function onlineWorldMeta(world: OnlineWorld, profileId: string): WorldMeta {
   };
 }
 
-/**
- * Remembers the world being played for this tab so a reload resumes it instead
- * of dropping back to the menu. sessionStorage (not localStorage) so a brand-new
- * tab still cold-starts at profile-select.
- */
-const SESSION_KEY = "monecraft_active_session";
-
 /** How long the welcome gate may wait on the session probe before showing. */
 const AUTH_PROBE_TIMEOUT_MS = 4000;
-
-function readSessionPointer(): { profileId: string; worldId: string } | null {
-  try {
-    const raw = sessionStorage.getItem(SESSION_KEY);
-    if (!raw) return null;
-    const parsed = JSON.parse(raw) as { profileId?: unknown; worldId?: unknown };
-    if (typeof parsed?.profileId === "string" && typeof parsed?.worldId === "string") {
-      return { profileId: parsed.profileId, worldId: parsed.worldId };
-    }
-    return null;
-  } catch {
-    return null;
-  }
-}
-
-function writeSessionPointer(pointer: { profileId: string; worldId: string } | null): void {
-  try {
-    if (pointer) sessionStorage.setItem(SESSION_KEY, JSON.stringify(pointer));
-    else sessionStorage.removeItem(SESSION_KEY);
-  } catch {
-    // No resume across reload if sessionStorage is unavailable — never fatal.
-  }
-}
 
 export default function GameShell() {
   const [ready, setReady] = useState(false);
@@ -434,7 +406,7 @@ export default function GameShell() {
             onBack={quitToWorlds}
             onLoadCloud={cloudId ? () => loadCloudCopy(world.id, cloudId) : undefined}
           >
-            {(save) => (
+            {(save, onReady) => (
               <MinecraftGame
                 world={world}
                 profile={profile}
@@ -445,6 +417,7 @@ export default function GameShell() {
                   quitToWorlds();
                 }}
                 onReloadWorld={() => setReloadNonce((nonce) => nonce + 1)}
+                onFirstFrame={onReady}
               />
             )}
           </WorldSaveGate>
@@ -468,7 +441,7 @@ export default function GameShell() {
           onBack={() => setScreen(backToWorlds)}
           onLoadCloud={() => loadCloudCopy(localKey, screen.world.id)}
         >
-          {(save) => (
+          {(save, onReady) => (
             <MinecraftGame
               world={cloudWorldMeta(screen.world, screen.profile.id)}
               profile={profileFromOnline(screen.profile)}
@@ -485,6 +458,7 @@ export default function GameShell() {
                 setScreen(backToWorlds);
               }}
               onReloadWorld={() => setReloadNonce((nonce) => nonce + 1)}
+              onFirstFrame={onReady}
             />
           )}
         </WorldSaveGate>
@@ -499,28 +473,32 @@ export default function GameShell() {
     // live socket), so every exit path disposes it here — never on unmount.
     const backToWorlds: Screen = { name: "online-worlds", profile: screen.onlineProfile };
     return (
-      <MinecraftGame
-        key={`online:${screen.world.id}:${dimensionNonce}`}
-        world={onlineWorldMeta(screen.world, screen.profile.id)}
-        profile={screen.profile}
-        initialSave={null} // the server owns the world; nothing is read locally
-        online={screen.session}
-        onQuitToWorlds={() => {
-          screen.session.dispose();
-          setScreen(backToWorlds);
-        }}
-        onDeleteWorld={() => {
-          // Hardcore game-over: actually delete the shared world on the server
-          // (owner-gated; a member just leaves), then return to the list.
-          screen.session.dispose();
-          void deleteOnlineWorld(screen.world.id);
-          setScreen(backToWorlds);
-        }}
-        onReloadWorld={() => {
-          screen.session.dispose();
-          setScreen(backToWorlds);
-        }}
-      />
+      <LoadingCover key={`online:${screen.world.id}:${dimensionNonce}`} worldName={screen.world.name}>
+        {(onReady) => (
+          <MinecraftGame
+            world={onlineWorldMeta(screen.world, screen.profile.id)}
+            profile={screen.profile}
+            initialSave={null} // the server owns the world; nothing is read locally
+            online={screen.session}
+            onQuitToWorlds={() => {
+              screen.session.dispose();
+              setScreen(backToWorlds);
+            }}
+            onDeleteWorld={() => {
+              // Hardcore game-over: actually delete the shared world on the server
+              // (owner-gated; a member just leaves), then return to the list.
+              screen.session.dispose();
+              void deleteOnlineWorld(screen.world.id);
+              setScreen(backToWorlds);
+            }}
+            onReloadWorld={() => {
+              screen.session.dispose();
+              setScreen(backToWorlds);
+            }}
+            onFirstFrame={onReady}
+          />
+        )}
+      </LoadingCover>
     );
   }
 

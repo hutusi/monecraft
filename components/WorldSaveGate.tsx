@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useState, type ReactNode } from "react";
+import LoadingCover from "@/components/LoadingCover";
 import WorldUnreadable from "@/components/menu/WorldUnreadable";
 import { type UnreadableReason, UnreadableSaveError } from "@/lib/game/save";
 import { worldSaves } from "@/lib/game/saveStore";
@@ -15,7 +16,8 @@ type WorldSaveGateProps = {
   onBack: () => void;
   /** Replaces a damaged local copy with the account's; only passed for cloud-linked worlds. */
   onLoadCloud?: () => Promise<void>;
-  children: (save: SaveData | null) => ReactNode;
+  /** `onReady` lifts the loading screen; call it once the world is on screen. */
+  children: (save: SaveData | null, onReady: () => void) => ReactNode;
 };
 
 type GateState = { kind: "loading" } | { kind: "loaded"; save: SaveData | null } | { kind: "unreadable"; reason: UnreadableReason };
@@ -50,7 +52,6 @@ export default function WorldSaveGate({ worldId, worldName, blocked, onRetry, on
     };
   }, [worldId, blocked]);
 
-  if (state.kind === "loading") return <div className="menu-screen" />;
   if (state.kind === "unreadable") {
     return (
       <WorldUnreadable
@@ -64,5 +65,5 @@ export default function WorldSaveGate({ worldId, worldName, blocked, onRetry, on
       />
     );
   }
-  return <>{children(state.save)}</>;
+  return <LoadingCover worldName={worldName}>{state.kind === "loaded" ? (onReady) => children(state.save, onReady) : null}</LoadingCover>;
 }
