@@ -7,11 +7,14 @@ import { type UnreadableReason, UnreadableSaveError } from "@/lib/game/save";
 import { worldSaves } from "@/lib/game/saveStore";
 import type { SaveData } from "@/lib/game/types";
 
+/** Why opening stopped before the gate, and which copy of the save was the problem. */
+export type BlockedOpen = { reason: UnreadableReason; copy: "local" | "cloud" };
+
 type WorldSaveGateProps = {
   worldId: string;
   worldName: string;
-  /** Set when opening already failed upstream (no local copy, and the cloud one can't be read): don't read, just say so. */
-  blocked?: UnreadableReason;
+  /** Set when opening already failed upstream: don't read, just say so. A second read can't be trusted to repeat the first one's answer. */
+  blocked?: BlockedOpen;
   onRetry: () => void;
   onBack: () => void;
   /** Replaces a damaged local copy with the account's; only passed for cloud-linked worlds. */
@@ -34,7 +37,7 @@ type GateState = { kind: "loading" } | { kind: "loaded"; save: SaveData | null }
  * first autosave overwrote the one we couldn't read.
  */
 export default function WorldSaveGate({ worldId, worldName, blocked, onRetry, onBack, onLoadCloud, children }: WorldSaveGateProps) {
-  const [state, setState] = useState<GateState>(blocked ? { kind: "unreadable", reason: blocked } : { kind: "loading" });
+  const [state, setState] = useState<GateState>(blocked ? { kind: "unreadable", reason: blocked.reason } : { kind: "loading" });
   useEffect(() => {
     if (blocked) return;
     let cancelled = false; // StrictMode double-invoke / fast-unmount guard
@@ -60,8 +63,8 @@ export default function WorldSaveGate({ worldId, worldName, blocked, onRetry, on
         onRetry={onRetry}
         onBack={onBack}
         // Only for a damaged LOCAL copy: a newer or unreachable one is still
-        // intact, and `blocked` means the cloud itself is what failed.
-        onLoadCloud={!blocked && state.reason === "corrupt" ? onLoadCloud : undefined}
+        // intact, and the cloud can't stand in for itself.
+        onLoadCloud={blocked?.copy !== "cloud" && state.reason === "corrupt" ? onLoadCloud : undefined}
       />
     );
   }

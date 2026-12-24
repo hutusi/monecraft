@@ -103,8 +103,12 @@ nothing on the device the cloud save is always adopted, whatever the cursor says
 a browser can drop IndexedDB and keep localStorage, and a surviving cursor would
 otherwise vouch for an empty world whose next push replaces the real one. And if
 the cloud save can't be fetched or parsed, opening is refused ("This world
-couldn't be opened") instead of starting fresh; only a `404` means there is no
-save yet. See [save-format.md](save-format.md#unreadable-saves).
+couldn't be opened") instead of starting fresh. Only the route's explicit
+`404 {"error":"no-save"}` means there is no save yet: a bare `404` is also what a
+deleted world, or one this account has lost access to, answers. The same goes for
+this device's own copy. If reading it fails, opening ends there; it isn't read a
+second time, because a storage hiccup followed by an empty answer would look like
+a fresh device, with a cursor that makes the empty world's first push valid. See [save-format.md](save-format.md#unreadable-saves).
 
 **Upgrading off the old timestamp cursor.** Before revisions, the cursor was the
 `updatedAt` a device last saw (a shared timestamp map). A device upgrading has a

@@ -132,11 +132,13 @@ async function fetchCloudSave(cloudWorldId: string): Promise<CloudSave> {
   let bytes: Uint8Array;
   try {
     response = await fetch(`/api/worlds/${cloudWorldId}/save`);
-    if (response.status === 404) return { kind: "none" };
+    // A 404 is also "no such world" and "not yours any more": only this one says
+    // there is no save.
+    if (response.status === 404 && ((await response.json()) as { error?: unknown }).error === "no-save") return { kind: "none" };
     if (!response.ok) return { kind: "unreadable", reason: "unavailable" };
     bytes = new Uint8Array(await response.arrayBuffer());
   } catch {
-    return { kind: "unreadable", reason: "unavailable" }; // offline, or the download was cut off
+    return { kind: "unreadable", reason: "unavailable" }; // offline, the download was cut off, or an answer that isn't the API's
   }
   let value: unknown;
   try {

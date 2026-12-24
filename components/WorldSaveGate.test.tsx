@@ -72,11 +72,17 @@ describe("WorldSaveGate", () => {
   });
 
   test("blocked upstream: reports it without reading, and doesn't offer the cloud copy that failed", () => {
-    const { children } = setup({ blocked: "corrupt", onLoadCloud: mock(async () => {}) });
+    const { children } = setup({ blocked: { reason: "corrupt", copy: "cloud" }, onLoadCloud: mock(async () => {}) });
     expect(screen.getByRole("alert").textContent).toContain("damaged");
     expect(screen.queryByRole("button", { name: "Load cloud copy" })).toBeNull();
     expect(read).not.toHaveBeenCalled();
     expect(children).not.toHaveBeenCalled();
+  });
+
+  test("blocked by a damaged local copy: the cloud one can still replace it", () => {
+    setup({ blocked: { reason: "corrupt", copy: "local" }, onLoadCloud: mock(async () => {}) });
+    expect(screen.getByRole("button", { name: "Load cloud copy" })).toBeTruthy();
+    expect(read).not.toHaveBeenCalled();
   });
 
   test("a damaged local copy can be replaced from the cloud, and a failure says so", async () => {

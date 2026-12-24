@@ -3,7 +3,7 @@
 import { lazy, useCallback, useEffect, useRef, useState } from "react";
 import LoadingCover from "@/components/LoadingCover";
 import { loadGame, loadNetwork, preloadGame, whenIdle } from "@/components/gameBundle";
-import WorldSaveGate from "@/components/WorldSaveGate";
+import WorldSaveGate, { type BlockedOpen } from "@/components/WorldSaveGate";
 import AccountProfileSelect from "@/components/menu/AccountProfileSelect";
 import AuthScreen from "@/components/menu/AuthScreen";
 import OnlineWorldSelect from "@/components/menu/OnlineWorldSelect";
@@ -17,7 +17,7 @@ import { DEFAULT_SKIN_ID, isSkinId } from "@/lib/game/playerSkins";
 import { getProfile, setActiveProfile, type Profile } from "@/lib/game/profiles";
 import { createWorld, deleteWorld, getWorld, readWorlds, touchWorld, type WorldMeta } from "@/lib/game/worlds";
 import { requestPersistentStorage, worldSaves } from "@/lib/game/saveStore";
-import { type UnreadableReason, UnreadableSaveError } from "@/lib/game/save";
+import { UnreadableSaveError } from "@/lib/game/save";
 import { pullCloudSaveIfNewer } from "@/lib/game/cloudSaves";
 import { deleteOnlineWorld, requestJoinTicket, type OnlineWorld } from "@/lib/online/onlineClient";
 import type { OnlineProfile } from "@/lib/online/profilesClient";
@@ -42,12 +42,13 @@ type Screen =
   | { name: "profile-select" }
   | { name: "world-select"; profileId: string }
   | { name: "online-worlds"; profile: OnlineProfile }
-  // `blocked`: opening failed before the save gate — there is no local copy and
-  // the cloud one is out of reach, so there is nothing safe to boot from.
-  | { name: "play"; profileId: string; worldId: string; blocked?: UnreadableReason }
+  // `blocked`: opening failed before the save gate — this device's copy can't be
+  // read, or there is none and the cloud one is out of reach — so there is
+  // nothing safe to boot from.
+  | { name: "play"; profileId: string; worldId: string; blocked?: BlockedOpen }
   // An account profile's singleplayer (sp-cloud) world: full local engine, no
   // game server — the save syncs to the account as a cloud blob.
-  | { name: "play-cloud"; profile: OnlineProfile; world: OnlineWorld; blocked?: UnreadableReason }
+  | { name: "play-cloud"; profile: OnlineProfile; world: OnlineWorld; blocked?: BlockedOpen }
   // play-online carries the play-usable identity derived from the account
   // profile, plus that profile itself so "quit to worlds" returns to its list.
   | { name: "play-online"; profile: Profile; world: OnlineWorld; session: NetworkSession; onlineProfile: OnlineProfile };
@@ -148,16 +149,22 @@ export default function GameShell() {
    * then either takes the cloud save or keeps local — both seed the cursor so
    * sync works afterward. The cursor only advances after the durable local write.
    *
-   * Resolves to the reason when there is no local copy and the cloud one can't
-   * be read: opening would boot an empty world over a save we just couldn't see.
+   * Resolves to what went wrong when this device's copy can't be read, or when
+   * there is none and the cloud one can't be: opening would boot an empty world
+   * over a save we just couldn't see. A failed local read ends it right here.
+   * Carrying on would skip the cloud and leave the gate to read again — and if
+   * that read came back empty, the empty world's first push would hold a valid
+   * revision and replace the account's save.
    */
-  const reconcileCloudSave = useCallback(async (localKey: string, cloudId: string, worldName: string): Promise<UnreadableReason | undefined> => {
+  const reconcileCloudSave = useCallback(async (localKey: string, cloudId: string, worldName: string): Promise<BlockedOpen | undefined> => {
     setConnecting(worldName);
-    let hasLocalSave = true; // until a read says otherwise: an unreadable copy is the save gate's to report
+    let copy: BlockedOpen["copy"] = "local"; // the one being read
+    let hasLocalSave = false;
     try {
       // Whether a durable local save exists decides an ambiguous cursor: no cursor
       // + a local save is an upgraded device to protect, not a fresh download.
       hasLocalSave = (await worldSaves.read(localKey)) !== null;
+      copy = "cloud";
       // Scope the sync cursor to this local copy (localKey), not the cloud id: the
       // account cache (`cloud:<id>`) and a downloaded local world can both link one
       // cloud world, and each must track its own last-synced revision.
@@ -180,7 +187,7 @@ export default function GameShell() {
       return undefined;
     } catch (error) {
       if (hasLocalSave) return undefined; // play the local copy; the next open reconciles
-      return error instanceof UnreadableSaveError ? error.reason : "unavailable";
+      return { reason: error instanceof UnreadableSaveError ? error.reason : "unavailable", copy };
     } finally {
       setConnecting(null);
     }
@@ -214,6 +221,7 @@ export default function GameShell() {
     await worldSaves.backup(localKey);
     await worldSaves.write(localKey, decision.save);
     decision.commitCursor();
+    setScreen((current) => (current.name === "play" || current.name === "play-cloud" ? { ...current, blocked: undefined } : current));
     setReloadNonce((nonce) => nonce + 1);
   };
 
@@ -327,9 +335,10 @@ export default function GameShell() {
       // account, not jump abruptly to the account home.
       setBrowsingLocal(true);
       // Normally a reload trusts what's on this device. But a cloud-linked world
-      // with nothing here (its download never landed) has its save in the
-      // account, so it must go through the reconcile instead of booting empty.
-      const missing = world.cloudId !== undefined && (await worldSaves.read(world.id).catch(() => undefined)) === null;
+      // with nothing here (its download never landed), or nothing readable, has
+      // its save in the account, so it must go through the reconcile instead of
+      // booting empty.
+      const missing = world.cloudId !== undefined && (await worldSaves.read(world.id).catch(() => null)) === null;
       if (missing) await openWorld(pointer.profileId, pointer.worldId);
       else setScreen({ name: "play", profileId: pointer.profileId, worldId: pointer.worldId });
     };

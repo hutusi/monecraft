@@ -70,8 +70,8 @@ describe("pullCloudSaveIfNewer (open-time reconcile)", () => {
     stubBody(save, saveRevision, updatedAt);
   }
 
-  function stubStatus(status: number): void {
-    globalThis.fetch = (async () => new Response("{}", { status })) as unknown as typeof fetch;
+  function stubStatus(status: number, body = "{}"): void {
+    globalThis.fetch = (async () => new Response(body, { status })) as unknown as typeof fetch;
   }
 
   test("first download (no cursor) adopts the remote save and records the revision on commit", async () => {
@@ -173,7 +173,7 @@ describe("pullCloudSaveIfNewer (open-time reconcile)", () => {
   });
 
   test("a world that was never saved starts fresh, with or without a local copy", async () => {
-    stubStatus(404);
+    stubStatus(404, '{"error":"no-save"}');
     expect((await pullCloudSaveIfNewer("c1", "c1", false, fakeStorage())).kind).toBe("keep-local");
     expect((await pullCloudSaveIfNewer("c1", "c1", true, fakeStorage())).kind).toBe("keep-local");
   });
@@ -185,6 +185,8 @@ describe("pullCloudSaveIfNewer (open-time reconcile)", () => {
     const cases: Array<[string, () => void, string]> = [
       ["a server error", () => stubStatus(500), "unavailable"],
       ["an expired session", () => stubStatus(401), "unavailable"],
+      ["a world this account can't see", () => stubStatus(404, '{"error":"not-found"}'), "unavailable"],
+      ["a 404 that isn't the API's", () => stubStatus(404, "<h1>Not Found</h1>"), "unavailable"],
       ["no network", () => (globalThis.fetch = (() => Promise.reject(new TypeError("offline"))) as unknown as typeof fetch), "unavailable"],
       ["bytes that aren't a gzip", () => (globalThis.fetch = (async () => new Response("junk")) as unknown as typeof fetch), "corrupt"],
       ["a blob that isn't a save", () => stubBody({ hello: "world" }, 4), "corrupt"],
