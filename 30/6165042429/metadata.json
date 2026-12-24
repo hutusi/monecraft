@@ -1,0 +1,33 @@
+{
+  "cli_version": "0.7.5",
+  "checkpoint_id": "306165042429",
+  "strategy": "manual-commit",
+  "branch": "feat/fast-robust-elegant",
+  "checkpoints_count": 0,
+  "files_touched": [
+    "components/GameShell.test.tsx",
+    "components/GameShell.tsx",
+    "components/WorldSaveGate.test.tsx",
+    "components/WorldSaveGate.tsx",
+    "docs/online.md",
+    "docs/save-format.md",
+    "docs/testing.md",
+    "lib/game/cloudSaves.test.ts",
+    "lib/game/cloudSaves.ts"
+  ],
+  "sessions": [
+    {
+      "metadata": "/30/6165042429/0/metadata.json",
+      "transcript": "/30/6165042429/0/full.jsonl",
+      "content_hash": "/30/6165042429/0/content_hash.txt",
+      "prompt": "/30/6165042429/0/prompt.txt"
+    }
+  ],
+  "token_usage": {
+    "input_tokens": 30,
+    "cache_creation_tokens": 287518,
+    "cache_read_tokens": 3330076,
+    "output_tokens": 41470,
+    "api_call_count": 14
+  }
+}

@@ -1,0 +1,80 @@
+<task-notification>
+<task-id>b0mfzoi95</task-id>
+<tool-use-id>toolu_01Jh8fGnpta8PbEqbcLHbfFS</tool-use-id>
+<output-file>/private/tmp/claude-501/-Users-hutusi-workspace-ai-david-monecraft/558c93f1-d5ef-4cf9-b587-b400423ca14c/tasks/b0mfzoi95.output</output-file>
+<status>completed</status>
+<summary>Background command "Run every browser test on the final commit" completed (exit code 0)</summary>
+</task-notification>
+
+---
+
+codex has reviewed again find some new issues, what do you think? the review report is: 
+
+<pasted_content id="99c1">
+Reviewed feat/fast-robust-elegant against main — 15 commits, 108 changed files.
+
+Verdict — Request changes before merging. The performance improvements look sound, but I found two potential data-loss paths and five other correctness issues. I reproduced all seven.
+
+## High priority
+
+### 1. Transient storage failure can overwrite a cloud save
+
+GameShell.tsx:156–183 · GameShell.tsx:332
+
+hasLocalSave defaults to true. If the first IndexedDB read throws, cloud reconciliation is skipped. A subsequent successful read returning null allows the game to boot an empty world.
+
+I reproduced this in Chromium. The game issued a save PUT with the existing revision 4 without first requesting the cloud save. The server would accept it if that revision were current.
+
+Fix: Treat a failed initial read as a blocking error. Only allow a fresh world after positively establishing that neither copy exists.
+
+### 2. Retiring a failed room races with outstanding saves
+
+roomRegistry.ts:74–84
+
+retire() immediately removes the room from the registry without waiting for an existing persistence operation.
+
+I reproduced the following sequence.
+
+1. Start saving a world with a new block and delay the database write.
+2. Trigger 20 consecutive tick failures.
+3. Rejoin the world before the write completes.
+4. The replacement room loads the older state and subsequently overwrites the newly completed save.
+
+Fix: Prevent reloading that world until its outstanding write settles. Discard the failed simulation without taking another snapshot.
+
+## Medium priority
+
+| Finding | Impact | Recommended fix |
+|---|---|---|
+| 3. Reconnect retains removed blocks — blockChanges.ts:64 | A torch removed while disconnected remains visible and illuminated after reconnect. My reproduction retained light level 13. | Restore previously changed cells absent from the authoritative snapshot to their generated baseline, then relight them. |
+| 4. All HTTP 404s mean “no save” — cloudSaves.ts:135 | The API also returns 404 for missing membership or an inaccessible world. The client starts a fresh world in those cases. | Only accept the explicit {"error":"no-save"} response as an absent save. |
+| 5. Failed game download leaves an online session connected — GameShell.tsx:280 | Blocking the game UI chunk still allowed a ticket request and WebSocket handshake. The error screen appeared with the socket still connected. | Await both game and network bundles before joining. Dispose the session when the shell exits unexpectedly. |
+| 6. Fatal close code 4006 retries during reconnect — NetworkSession.ts:287, line 881 | The handshake converts the close code into a generic error, and the reconnect handler schedules another attempt. | Preserve the close code through handshake rejection and apply FATAL_CLOSES there too. |
+
+## Low priority
+
+### 7. Invite previews have no image
+
+join/layout.tsx:12
+
+The invite layout overrides the root Open Graph metadata. I checked the production HTML with a Twitterbot user agent. The homepage includes both og:image and twitter:image, while /join/test-token includes neither.
+
+Fix: Explicitly inherit the root preview image in the invite metadata.
+
+## Verification
+
+| Check | Result |
+|---|---|
+| Unit, integration and component tests | ✅ 1,640 passed |
+| Production build | ✅ Passed |
+| TypeScript | ✅ Passed |
+| Formatting | ✅ Passed |
+| ESLint | ✅ 0 errors, 2 existing warnings |
+| Targeted browser tests | ✅ 9 passed |
+
+The browser tests covered cloud saves, account single-player, offline play, and resilience. I didn't run the full multiplayer browser suite. The installed Bun version was 1.4.2, while the repository pins 1.3.14.
+
+The chunk rendering, compact geometry, lighting optimizations, world generation, and database query changes look well structured. The main remaining weakness is failure handling across subsystem boundaries, where individual tests pass but combined failures expose gaps.
+
+I'd fix findings 1–6 before merging and include regression tests for each. No files were changed during this review.
+</pasted_content id="99c1">
