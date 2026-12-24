@@ -1,0 +1,39 @@
+{
+  "cli_version": "0.7.5",
+  "checkpoint_id": "08fee93b5538",
+  "session_id": "558c93f1-d5ef-4cf9-b587-b400423ca14c",
+  "strategy": "manual-commit",
+  "created_at": "2026-12-24T16:31:47.056785Z",
+  "branch": "feat/fast-robust-elegant",
+  "checkpoints_count": 0,
+  "files_touched": [
+    "CHANGELOG.md",
+    "docs/architecture.md",
+    "lib/game/engine/blockChanges.test.ts",
+    "lib/game/engine/blockChanges.ts"
+  ],
+  "agent": "Claude Code",
+  "model": "claude-opus-5-6",
+  "turn_id": "3565362ba208",
+  "checkpoint_transcript_start": 1236,
+  "transcript_lines_at_start": 1236,
+  "token_usage": {
+    "input_tokens": 2,
+    "cache_creation_tokens": 1691,
+    "cache_read_tokens": 338767,
+    "output_tokens": 2935,
+    "api_call_count": 1
+  },
+  "initial_attribution": {
+    "calculated_at": "2026-12-24T16:31:46.940277Z",
+    "agent_lines": 66,
+    "agent_removed": 6,
+    "human_added": 0,
+    "human_modified": 0,
+    "human_removed": 0,
+    "total_committed": 66,
+    "total_lines_changed": 72,
+    "agent_percentage": 100,
+    "metric_version": 2
+  }
+}

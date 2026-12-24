@@ -1,0 +1,28 @@
+{
+  "cli_version": "0.7.5",
+  "checkpoint_id": "08fee93b5538",
+  "strategy": "manual-commit",
+  "branch": "feat/fast-robust-elegant",
+  "checkpoints_count": 0,
+  "files_touched": [
+    "CHANGELOG.md",
+    "docs/architecture.md",
+    "lib/game/engine/blockChanges.test.ts",
+    "lib/game/engine/blockChanges.ts"
+  ],
+  "sessions": [
+    {
+      "metadata": "/08/fee93b5538/0/metadata.json",
+      "transcript": "/08/fee93b5538/0/full.jsonl",
+      "content_hash": "/08/fee93b5538/0/content_hash.txt",
+      "prompt": ""
+    }
+  ],
+  "token_usage": {
+    "input_tokens": 2,
+    "cache_creation_tokens": 1691,
+    "cache_read_tokens": 338767,
+    "output_tokens": 2935,
+    "api_call_count": 1
+  }
+}
