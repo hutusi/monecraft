@@ -5,11 +5,22 @@
  * someone has picked a world they are normally here.
  */
 export const loadGame = () => import("@/components/MinecraftGame");
-/** Its failure is shown in the "Couldn't join" dialog, so it says what helps: only a reload retries a failed download. */
-export const loadNetwork = () =>
-  import("@/lib/net/NetworkSession").catch((cause: unknown) => {
+const loadNetwork = () => import("@/lib/net/NetworkSession");
+
+/**
+ * Everything an online world needs, before joining it: a session opened while
+ * the game itself can't be shown would leave the player standing there. A
+ * failure is shown in the "Couldn't join" dialog, so it says what helps: only a
+ * reload retries a failed download.
+ */
+export async function loadOnlineGame(): Promise<Awaited<ReturnType<typeof loadNetwork>>> {
+  try {
+    const [network] = await Promise.all([loadNetwork(), loadGame()]);
+    return network;
+  } catch (cause) {
     throw new Error("the game couldn't be downloaded. Check your connection, then reload the page.", { cause });
-  });
+  }
+}
 
 /** Build output is content-hashed: safe to cache for good, and the only thing worth handing to the service worker. */
 export function staticAssets(urls: readonly string[], origin: string): string[] {

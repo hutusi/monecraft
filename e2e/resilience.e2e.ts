@@ -1,5 +1,6 @@
 import type { Page } from "@playwright/test";
 import { acquirePointerLock, calmDaytime, expect, test } from "./helpers";
+import { createOnlineProfile, signUp } from "./onlineHelpers";
 
 /** The seeded world's name (helpers.ts). */
 const WORLD = "Test World";
@@ -91,6 +92,30 @@ test.describe("when the game can't be downloaded", () => {
     reachable = true;
     await page.getByRole("button", { name: "Try again" }).click();
     await page.waitForFunction(() => window.__monecraft !== undefined, undefined, { timeout: 30000 });
+  });
+
+  // Joining first left the player standing in the shared world behind an error
+  // screen, so nothing may connect until the game can be shown.
+  test("an online world isn't joined", async ({ page }) => {
+    const gameSockets: string[] = [];
+    page.on("websocket", (socket) => void (socket.url().endsWith("/ws") && gameSockets.push(socket.url())));
+    let blocked = 0;
+    await page.route("**/_next/static/chunks/**", async (route) => {
+      const response = await route.fetch();
+      // Only the game's own screens: the network code still arrives.
+      if (!(await response.text()).includes("The game stopped unexpectedly")) return route.fulfill({ response });
+      blocked += 1;
+      return route.abort();
+    });
+    await page.goto("/");
+    await signUp(page, "Stranded", `stranded-${Date.now().toString(36)}@example.com`);
+    await createOnlineProfile(page, "Stranded");
+    await page.getByTestId("new-online-world").click();
+    await page.getByLabel("World name").fill("Out of Reach");
+    await page.getByRole("button", { name: "Create World" }).click();
+    await expect(page.getByRole("alertdialog", { name: "Connection failed" })).toContainText("the game couldn't be downloaded", { timeout: 15000 });
+    expect(blocked).toBeGreaterThan(0);
+    expect(gameSockets).toEqual([]);
   });
 });
 

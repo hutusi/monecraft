@@ -2,7 +2,8 @@
 
 import { lazy, useCallback, useEffect, useRef, useState } from "react";
 import LoadingCover from "@/components/LoadingCover";
-import { loadGame, loadNetwork, preloadGame, whenIdle } from "@/components/gameBundle";
+import { loadGame, loadOnlineGame, preloadGame, whenIdle } from "@/components/gameBundle";
+import { useSessionLifetime } from "@/components/useSessionLifetime";
 import WorldSaveGate, { type BlockedOpen } from "@/components/WorldSaveGate";
 import AccountProfileSelect from "@/components/menu/AccountProfileSelect";
 import AuthScreen from "@/components/menu/AuthScreen";
@@ -285,7 +286,7 @@ export default function GameShell() {
     const ticketProfileId = onlineProfile.id;
     try {
       // Before the ticket, which expires a minute after it is minted.
-      const { connectNetworkSession } = await loadNetwork();
+      const { connectNetworkSession } = await loadOnlineGame();
       // No sign-in pre-check: this is only reachable from account mode, and an
       // expired session just fails the ticket mint into the dialog below.
       const grant = await requestJoinTicket(world.id, ticketProfileId);
@@ -345,6 +346,8 @@ export default function GameShell() {
     // Microtask hop keeps this off the synchronous effect path (cascading-render lint).
     queueMicrotask(() => void resume().finally(() => setReady(true)));
   }, [openWorld]);
+
+  useSessionLifetime(screen.name === "play-online" ? screen.session : null);
 
   // Fetch the game while the player is still choosing a world.
   useEffect(() => whenIdle(() => void preloadGame()), []);
@@ -487,7 +490,7 @@ export default function GameShell() {
   if (screen.name === "play-online") {
     // Quit returns to the account profile's online worlds. The shell owns the
     // session's lifetime (dimension travel remounts the game around the SAME
-    // live socket), so every exit path disposes it here — never on unmount.
+    // live socket): useSessionLifetime ends it once this screen is left.
     const backToWorlds: Screen = { name: "online-worlds", profile: screen.onlineProfile };
     return (
       <LoadingCover key={`online:${screen.world.id}:${dimensionNonce}`} worldName={screen.world.name}>
@@ -497,21 +500,14 @@ export default function GameShell() {
             profile={screen.profile}
             initialSave={null} // the server owns the world; nothing is read locally
             online={screen.session}
-            onQuitToWorlds={() => {
-              screen.session.dispose();
-              setScreen(backToWorlds);
-            }}
+            onQuitToWorlds={() => setScreen(backToWorlds)}
             onDeleteWorld={() => {
               // Hardcore game-over: actually delete the shared world on the server
               // (owner-gated; a member just leaves), then return to the list.
-              screen.session.dispose();
               void deleteOnlineWorld(screen.world.id);
               setScreen(backToWorlds);
             }}
-            onReloadWorld={() => {
-              screen.session.dispose();
-              setScreen(backToWorlds);
-            }}
+            onReloadWorld={() => setScreen(backToWorlds)}
             onFirstFrame={onReady}
           />
         )}
