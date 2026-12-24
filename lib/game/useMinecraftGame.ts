@@ -728,17 +728,20 @@ export function useMinecraftGame(opts: UseMinecraftGameOptions) {
       }
     },
     loadNow: () => {
-      void worldSaves.read(worldIdRef.current).then((save) => {
-        if (!save) {
-          flashMessage("No save found", 1400);
-          return;
-        }
-        flashMessage("Loaded");
-        // Remount this world (no page reload) so the engine re-reads the saved blob.
-        // Suppress the unmount save so it can't overwrite the blob we're reloading.
-        skipUnmountSaveRef.current = true;
-        scheduleTimeout(() => opts.onReloadWorld(), 120);
-      });
+      void worldSaves.read(worldIdRef.current).then(
+        (save) => {
+          if (!save) {
+            flashMessage("No save found", 1400);
+            return;
+          }
+          flashMessage("Loaded");
+          // Remount this world (no page reload) so the engine re-reads the saved blob.
+          // Suppress the unmount save so it can't overwrite the blob we're reloading.
+          skipUnmountSaveRef.current = true;
+          scheduleTimeout(() => opts.onReloadWorld(), 120);
+        },
+        () => flashMessage("Couldn't read the save", 1400) // keep playing: the session in memory is intact
+      );
     },
     resetNow: () => {
       setSaveMessage("Resetting...");

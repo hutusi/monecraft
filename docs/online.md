@@ -98,6 +98,14 @@ open-time reconcile asks whether the remote is strictly _ahead_ of the cursor
 rather than merely different, so a remote that's behind (a restored backup)
 leaves newer local progress alone.
 
+**No local copy, no guessing.** The cursor only arbitrates between two saves. With
+nothing on the device the cloud save is always adopted, whatever the cursor says —
+a browser can drop IndexedDB and keep localStorage, and a surviving cursor would
+otherwise vouch for an empty world whose next push replaces the real one. And if
+the cloud save can't be fetched or parsed, opening is refused ("This world
+couldn't be opened") instead of starting fresh; only a `404` means there is no
+save yet. See [save-format.md](save-format.md#unreadable-saves).
+
 **Upgrading off the old timestamp cursor.** Before revisions, the cursor was the
 `updatedAt` a device last saw (a shared timestamp map). A device upgrading has a
 local save but no revision cursor yet, and the revision alone can't say whether

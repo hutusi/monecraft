@@ -401,12 +401,53 @@ function sanitizeDimensions(value: unknown): SaveData["dimensions"] {
   return { nether: { ...(nether as DimensionSection), changes: sanitizeChanges((nether as DimensionSection).changes) } };
 }
 
+/** The save format this build writes and the newest it can read. */
+const SAVE_VERSION = 18 satisfies SaveData["version"];
+
+/**
+ * Why a save that EXISTS could not be opened. `newer`: written by a later build
+ * (a rollback, or a stale tab after a deploy) — intact, just not ours to read.
+ * `corrupt`: not a save shape we recognize. `unavailable`: storage or the
+ * network failed, so we don't know what's there.
+ */
+export type UnreadableReason = "newer" | "corrupt" | "unavailable";
+
+/**
+ * Thrown by the save readers instead of returning null. Null means exactly one
+ * thing — "no save exists, start fresh" — because the caller's next move on null
+ * is to boot a new world whose autosave overwrites whatever is stored. Folding
+ * "couldn't read it" into null therefore destroyed the very save it failed to
+ * read.
+ */
+export class UnreadableSaveError extends Error {
+  readonly reason: UnreadableReason;
+  constructor(reason: UnreadableReason, options?: ErrorOptions) {
+    super(`save could not be read (${reason})`, options);
+    this.name = "UnreadableSaveError";
+    this.reason = reason;
+  }
+}
+
+export type SaveReadResult = { ok: true; save: SaveData } | { ok: false; reason: "newer" | "corrupt" };
+
+/**
+ * parseSave with the failure's cause attached, for readers that must tell a
+ * save from the future apart from damaged bytes.
+ */
+export function readSaveValue(value: unknown): SaveReadResult {
+  const version = value && typeof value === "object" ? (value as { version?: unknown }).version : undefined;
+  if (typeof version === "number" && version > SAVE_VERSION) return { ok: false, reason: "newer" };
+  const save = parseSave(value);
+  return save ? { ok: true, save } : { ok: false, reason: "corrupt" };
+}
+
 /**
  * Validates a decoded save of any historical version and migrates it to the
  * current SaveData. Total: unknown shapes, future versions, and migration
  * throws all yield null. Shared by the JSON string path (readSave) and
  * callers that hold the decoded object itself (the IndexedDB save store) and
- * the cloud download (lib/game/cloudSaves.ts).
+ * the cloud download (lib/game/cloudSaves.ts). A reader that found stored bytes
+ * must not treat that null as "no save" — go through readSaveValue.
  *
  * "Total" is load-bearing and was previously only aspirational: the top-level
  * arrays were type-checked but their ENTRIES were not, so a current-version
@@ -470,7 +511,7 @@ export function parseSave(value: unknown): SaveData | null {
     if (migrated.version === 15) migrated = migrateSaveV15toV16(migrated);
     if (migrated.version === 16) migrated = migrateSaveV16toV17(migrated);
     if (migrated.version === 17) migrated = migrateSaveV17toV18(migrated);
-    if (migrated.version !== 18) return null;
+    if (migrated.version !== SAVE_VERSION) return null;
     const players = sanitizePlayers(migrated.players);
     if (!players) return null;
     return { ...migrated, players, changes: sanitizeChanges(migrated.changes), dimensions: sanitizeDimensions(migrated.dimensions) };
@@ -480,11 +521,22 @@ export function parseSave(value: unknown): SaveData | null {
 }
 
 // Storage is injectable so save logic can be tested without a browser.
+/** A stored save by key: null only when the key is absent. Unparseable JSON reads as corrupt. */
+export function readStoredSave(saveKey: string, storage: Storage = localStorage): SaveReadResult | null {
+  const raw = storage.getItem(saveKey);
+  if (!raw) return null;
+  try {
+    return readSaveValue(JSON.parse(raw));
+  } catch {
+    return { ok: false, reason: "corrupt" };
+  }
+}
+
+/** The lenient read: absent, unreadable, and blocked storage are all null. Only for callers that never write back over the key. */
 export function readSave(saveKey: string, storage: Storage = localStorage): SaveData | null {
   try {
-    const raw = storage.getItem(saveKey);
-    if (!raw) return null;
-    return parseSave(JSON.parse(raw));
+    const result = readStoredSave(saveKey, storage);
+    return result?.ok ? result.save : null;
   } catch {
     return null;
   }

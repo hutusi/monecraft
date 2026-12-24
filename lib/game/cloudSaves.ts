@@ -1,4 +1,4 @@
-import { parseSave } from "@/lib/game/save";
+import { readSaveValue, type UnreadableReason, UnreadableSaveError } from "@/lib/game/save";
 import type { SaveData } from "@/lib/game/types";
 
 /**
@@ -79,16 +79,6 @@ export async function gunzipJson<T>(bytes: Uint8Array): Promise<T> {
   return (await new Response(stream).json()) as T;
 }
 
-/**
- * A downloaded blob is decoded input, not a SaveData — casting it was the one
- * save seam that skipped validation (the server's load path has always gone
- * through `readSave`). Anything that isn't a valid save reads as "no save
- * here", which the callers already handle as "keep what's local".
- */
-async function gunzipSave(bytes: Uint8Array): Promise<SaveData | null> {
-  return parseSave(await gunzipJson<unknown>(bytes));
-}
-
 export type PushResult = "saved" | "conflict" | "error";
 
 /**
@@ -122,19 +112,42 @@ export async function pushSave(cloudWorldId: string, localScope: string, save: S
   }
 }
 
-/** Fetches the cloud blob + its revision + mtime (null when the world has no blob yet, the blob doesn't validate, or the fetch fails). */
-async function fetchCloudSave(cloudWorldId: string): Promise<{ save: SaveData; saveRevision: number | null; updatedAt: string | null } | null> {
+type CloudSave =
+  | { kind: "save"; save: SaveData; saveRevision: number | null; updatedAt: string | null }
+  /** The server answered: this world has never been saved. */
+  | { kind: "none" }
+  /** There is a save (or might be — the server never answered) and we don't have it. */
+  | { kind: "unreadable"; reason: UnreadableReason };
+
+/**
+ * Fetches the cloud blob + its revision + mtime. "No save up there" and "couldn't
+ * get it" stay separate answers: a caller with no local copy starts a fresh world
+ * on the first and must not on the second.
+ *
+ * A downloaded blob is decoded input, not a SaveData, so it goes through the same
+ * validation as every other save seam.
+ */
+async function fetchCloudSave(cloudWorldId: string): Promise<CloudSave> {
+  let response: Response;
+  let bytes: Uint8Array;
   try {
-    const response = await fetch(`/api/worlds/${cloudWorldId}/save`);
-    if (!response.ok) return null;
-    const header = Number.parseInt(response.headers.get("x-save-revision") ?? "", 10);
-    const updatedAt = response.headers.get("x-updated-at");
-    const save = await gunzipSave(new Uint8Array(await response.arrayBuffer()));
-    if (!save) return null;
-    return { save, saveRevision: Number.isInteger(header) ? header : null, updatedAt };
+    response = await fetch(`/api/worlds/${cloudWorldId}/save`);
+    if (response.status === 404) return { kind: "none" };
+    if (!response.ok) return { kind: "unreadable", reason: "unavailable" };
+    bytes = new Uint8Array(await response.arrayBuffer());
   } catch {
-    return null;
+    return { kind: "unreadable", reason: "unavailable" }; // offline, or the download was cut off
   }
+  let value: unknown;
+  try {
+    value = await gunzipJson<unknown>(bytes);
+  } catch {
+    return { kind: "unreadable", reason: "corrupt" };
+  }
+  const result = readSaveValue(value);
+  if (!result.ok) return { kind: "unreadable", reason: result.reason };
+  const header = Number.parseInt(response.headers.get("x-save-revision") ?? "", 10);
+  return { kind: "save", save: result.save, saveRevision: Number.isInteger(header) ? header : null, updatedAt: response.headers.get("x-updated-at") };
 }
 
 /**
@@ -144,7 +157,8 @@ async function fetchCloudSave(cloudWorldId: string): Promise<{ save: SaveData; s
  *    THIS device holds the revision, so advancing it past a failed write would
  *    make every later open read the remote as "not ahead" and decline to adopt,
  *    stranding the cloud save).
- *  - `keep-local` — this device's save is at least as new; leave it untouched.
+ *  - `keep-local` — this device's save is at least as new, or there is no save
+ *    anywhere yet; leave what's here untouched.
  *  - `conflict` — an upgrade where local and cloud may have DIVERGED and the
  *    timestamps can't say which is newer (see below). The caller asks the player
  *    to choose, then either writes `cloudSave` (take cloud) or keeps local; both
@@ -182,6 +196,13 @@ export type PullDecision =
  *     has newer offline edits. There is no un-contaminated timestamp to tell them
  *     apart, so rather than auto-pick (and risk clobbering either side), return
  *     `conflict` and let the player choose.
+ *
+ * With no local save there is nothing to protect, so any cloud save is adopted
+ * whatever the cursor says — a cursor can outlive its blob (IndexedDB dropped by
+ * the browser, localStorage kept), and trusting it there booted an empty world
+ * whose next push, carrying a valid base, replaced the cloud save. For the same
+ * reason a cloud save that can't be fetched or read REJECTS with
+ * UnreadableSaveError when there is no local copy to play instead.
  */
 export async function pullCloudSaveIfNewer(
   cloudWorldId: string,
@@ -190,13 +211,18 @@ export async function pullCloudSaveIfNewer(
   storage: Storage = localStorage
 ): Promise<PullDecision> {
   const result = await fetchCloudSave(cloudWorldId);
-  if (!result) return { kind: "keep-local" }; // no blob yet, or offline → keep local
+  if (result.kind === "none") return { kind: "keep-local" };
+  if (result.kind === "unreadable") {
+    if (hasLocalSave) return { kind: "keep-local" };
+    throw new UnreadableSaveError(result.reason);
+  }
   const cursor = readRevision(localScope, storage);
   const revision = result.saveRevision;
   const seedCursor = () => {
     if (revision !== null) writeRevision(localScope, revision, storage);
   };
-  if (cursor === undefined && hasLocalSave) {
+  if (!hasLocalSave) return { kind: "adopt", save: result.save, commitCursor: seedCursor };
+  if (cursor === undefined) {
     // Ambiguous upgrade — decide with the legacy timestamp cursor vs server mtime.
     // The legacy stamp map predates per-instance cursors and is keyed by cloud id.
     const legacyT = readLegacyTimestamp(cloudWorldId, storage);
@@ -208,7 +234,7 @@ export async function pullCloudSaveIfNewer(
     // Diverged, and the timestamps can't say which is newer → the player chooses.
     return { kind: "conflict", cloudSave: result.save, commitCursor: seedCursor };
   }
-  if (revision === null) return { kind: "adopt", save: result.save, commitCursor: () => {} }; // no revision to reason about → first download
-  if (cursor !== undefined && revision <= cursor) return { kind: "keep-local" }; // not ahead of our last sync
+  if (revision === null) return { kind: "adopt", save: result.save, commitCursor: () => {} }; // no revision to reason about
+  if (revision <= cursor) return { kind: "keep-local" }; // not ahead of our last sync
   return { kind: "adopt", save: result.save, commitCursor: seedCursor };
 }

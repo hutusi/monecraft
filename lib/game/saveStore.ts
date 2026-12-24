@@ -1,5 +1,5 @@
 import { createIdbKv, type AsyncKv } from "./idbKv";
-import { parseSave, readSave, writeSave } from "./save";
+import { readSave, readSaveValue, readStoredSave, type SaveReadResult, UnreadableSaveError, writeSave } from "./save";
 import { WORLD_SAVE_PREFIX, worldSaveKey } from "./worlds";
 import type { SaveData } from "./types";
 
@@ -11,6 +11,10 @@ import type { SaveData } from "./types";
  * synchronously during render; only the heavy blobs move.
  *
  * Invariants:
+ * - Null means absent: read() resolves null only when no save exists. Anything
+ *   stored but unreadable — damaged, from a newer build, or behind a storage
+ *   failure — rejects with UnreadableSaveError, because a caller that gets null
+ *   boots a fresh world and its autosave replaces what was there.
  * - Read-your-writes: write/remove/flushWrite record the pending value
  *   synchronously and read() returns it before consulting disk, so a remount
  *   (Fast Refresh, Load, world switch) can never see a stale blob — React runs
@@ -21,13 +25,23 @@ import type { SaveData } from "./types";
  *   localStorage original is removed only after the IndexedDB put commits, so a
  *   mid-migration failure can never lose the blob.
  * - No IndexedDB (some private modes): the store degrades for the session to
- *   the legacy localStorage keys — the old behavior, quota risk included.
+ *   the legacy localStorage keys — the old behavior, quota risk included. Only
+ *   for a browser that has never had it, though: once worlds live in IndexedDB,
+ *   an open() failure means they are unreachable, not that they don't exist, so
+ *   every operation rejects (and the next one probes again).
  */
 export type WorldSaveStore = {
+  /** Null = no save exists. Rejects with UnreadableSaveError when one does (or might) but can't be read. */
   read(worldId: string): Promise<SaveData | null>;
   /** Queued, latest-wins; resolves when this-or-newer data is durable. */
   write(worldId: string, data: SaveData): Promise<void>;
   remove(worldId: string): Promise<void>;
+  /**
+   * Copies whatever is stored for a world, byte for byte and unparsed, to a
+   * backup slot — before a recovery deliberately writes over a save this build
+   * couldn't read. Rejects if the copy didn't land, so the caller stops there.
+   */
+  backup(worldId: string): Promise<void>;
   /**
    * Unload-safe fire-and-forget: starts the IndexedDB put synchronously so a
    * pagehide/visibilitychange handler (which cannot await) still commits.
@@ -39,11 +53,36 @@ export type WorldSaveStore = {
 
 export const SAVES_DB = "monecraft";
 export const SAVES_STORE = "worldSaves";
+/** Set once this browser has opened IndexedDB: from then on, "can't open it" is a fault, not a private-mode fallback. */
+const IDB_USED_KEY = "minecraft_idb_used_v1";
+/** Deliberately outside WORLD_SAVE_PREFIX, so the migration sweep never picks a backup up as a world. */
+const BACKUP_PREFIX = "minecraft_save_backup_";
 
-export function createWorldSaveStore(deps: { kv?: AsyncKv; storage?: Storage } = {}): WorldSaveStore {
+function unwrap(result: SaveReadResult): SaveData {
+  if (result.ok) return result.save;
+  throw new UnreadableSaveError(result.reason);
+}
+
+export function createWorldSaveStore(deps: { kv?: AsyncKv; storage?: Storage; now?: () => number } = {}): WorldSaveStore {
   const kv = deps.kv ?? createIdbKv(SAVES_DB, SAVES_STORE);
   // Lazy so importing this module never touches localStorage (SSR-safe).
   const ls = () => deps.storage ?? localStorage;
+  const now = deps.now ?? (() => Date.now());
+
+  const idbUsedBefore = (): boolean => {
+    try {
+      return ls().getItem(IDB_USED_KEY) === "1";
+    } catch {
+      return false;
+    }
+  };
+  const markIdbUsed = (): void => {
+    try {
+      if (!idbUsedBefore()) ls().setItem(IDB_USED_KEY, "1");
+    } catch {
+      // Without the mark a later open failure degrades to the fallback, as before.
+    }
+  };
 
   // Pending value per world (null = tombstone). Set synchronously by every
   // mutation; read() short-circuits to it. Cleared only when that exact value
@@ -58,6 +97,11 @@ export function createWorldSaveStore(deps: { kv?: AsyncKv; storage?: Storage } =
   let modeProbe: Promise<boolean> | null = null;
   const isFallback = (): Promise<boolean> => {
     modeProbe ??= kv.ready().then((ok) => {
+      if (ok) markIdbUsed();
+      else if (idbUsedBefore()) {
+        modeProbe = null; // probe again next time — this may well be transient
+        throw new UnreadableSaveError("unavailable");
+      }
       fallbackKnown = !ok;
       return !ok;
     });
@@ -108,14 +152,29 @@ export function createWorldSaveStore(deps: { kv?: AsyncKv; storage?: Storage } =
   return {
     async read(worldId) {
       if (latest.has(worldId)) return latest.get(worldId) ?? null;
-      if (await isFallback()) return readSave(worldSaveKey(worldId), ls());
-      const record = await kv.get(worldId);
+      const readLegacy = (): SaveData | null => {
+        let stored: SaveReadResult | null;
+        try {
+          stored = readStoredSave(worldSaveKey(worldId), ls());
+        } catch (cause) {
+          throw new UnreadableSaveError("unavailable", { cause }); // localStorage itself is blocked
+        }
+        return stored && unwrap(stored);
+      };
+      if (await isFallback()) return readLegacy();
+      let record: unknown;
+      try {
+        record = await kv.get(worldId);
+      } catch (cause) {
+        if (latest.has(worldId)) return latest.get(worldId) ?? null;
+        throw new UnreadableSaveError("unavailable", { cause });
+      }
       // A write that landed while we awaited the disk is newer than the disk.
       if (latest.has(worldId)) return latest.get(worldId) ?? null;
-      if (record !== undefined) return parseSave(record);
+      if (record !== undefined) return unwrap(readSaveValue(record));
       // Not in IndexedDB yet: fall back to the legacy localStorage key and
       // lazily migrate it through the write queue (copy-then-delete).
-      const legacy = readSave(worldSaveKey(worldId), ls());
+      const legacy = readLegacy();
       if (legacy) {
         latest.set(worldId, legacy);
         void enqueueFlush(worldId).catch(() => {});
@@ -134,6 +193,17 @@ export function createWorldSaveStore(deps: { kv?: AsyncKv; storage?: Storage } =
       removeLsKey(worldId);
       latest.set(worldId, null);
       return enqueueFlush(worldId);
+    },
+
+    async backup(worldId) {
+      const fallback = await isFallback();
+      const slot = `${BACKUP_PREFIX}${worldId}_${now()}`;
+      const record = fallback ? undefined : await kv.get(worldId);
+      if (record !== undefined) return kv.put(slot, record);
+      const raw = ls().getItem(worldSaveKey(worldId));
+      if (raw === null) return;
+      if (fallback) ls().setItem(slot, raw);
+      else await kv.put(slot, raw);
     },
 
     flushWrite(worldId, data) {
