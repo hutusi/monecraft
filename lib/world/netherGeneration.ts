@@ -77,13 +77,11 @@ export function generateNetherWorld(world: VoxelWorld): void {
 
 /** Solid netherrack between the bedrock caps — the caverns are carved out of it. */
 function fillNetherMass(world: VoxelWorld): void {
-  for (let x = 0; x < world.sizeX; x += 1) {
-    for (let z = 0; z < world.sizeZ; z += 1) {
-      world.set(x, 0, z, BlockId.Bedrock);
-      for (let y = 1; y < world.sizeY - 1; y += 1) world.set(x, y, z, BlockId.Netherrack);
-      world.set(x, world.sizeY - 1, z, BlockId.Bedrock);
-    }
-  }
+  const { blocks } = world;
+  const layer = world.sizeX * world.sizeZ;
+  blocks.fill(BlockId.Netherrack);
+  blocks.fill(BlockId.Bedrock, 0, layer);
+  blocks.fill(BlockId.Bedrock, blocks.length - layer);
 }
 
 /** Carves a sphere of air, sparing bedrock (shared by worms and chambers). */
@@ -151,12 +149,10 @@ function carveNetherCaverns(world: VoxelWorld, rand: () => number): void {
 
 /** Carved air at/below the sea level floods with lava — the nether's seas and pools. */
 function floodLavaSea(world: VoxelWorld): void {
-  for (let y = 1; y <= NETHER_GEN.lavaSeaLevel; y += 1) {
-    for (let z = 0; z < world.sizeZ; z += 1) {
-      for (let x = 0; x < world.sizeX; x += 1) {
-        if (world.get(x, y, z) === BlockId.Air) world.set(x, y, z, BlockId.Lava);
-      }
-    }
+  const { blocks } = world;
+  const layer = world.sizeX * world.sizeZ;
+  for (let idx = layer; idx < (NETHER_GEN.lavaSeaLevel + 1) * layer; idx += 1) {
+    if (blocks[idx] === BlockId.Air) blocks[idx] = BlockId.Lava;
   }
 }
 
@@ -175,12 +171,14 @@ function cellHash01(x: number, y: number, z: number, seed: number, salt: number)
  * PRNG stream, so cluster placement can never shift the carving bytes.
  */
 function placeGlowstoneClusters(world: VoxelWorld): void {
+  const { blocks } = world;
+  const layer = world.sizeX * world.sizeZ;
   for (let x = 2; x < world.sizeX - 2; x += 1) {
     for (let z = 2; z < world.sizeZ - 2; z += 1) {
-      for (let y = world.sizeY - 4; y > NETHER_GEN.lavaSeaLevel + 4; y -= 1) {
-        if (world.get(x, y, z) !== BlockId.Air) continue;
-        if (world.get(x, y + 1, z) !== BlockId.Netherrack) continue;
-        if (world.get(x, y - 1, z) !== BlockId.Air || world.get(x, y - 2, z) !== BlockId.Air) continue;
+      for (let y = world.sizeY - 4, idx = world.index(x, y, z); y > NETHER_GEN.lavaSeaLevel + 4; y -= 1, idx -= layer) {
+        // Hanging from the roof: netherrack above, two more cells of air below.
+        if (blocks[idx] !== BlockId.Air || blocks[idx + layer] !== BlockId.Netherrack) continue;
+        if (blocks[idx - layer] !== BlockId.Air || blocks[idx - 2 * layer] !== BlockId.Air) continue;
         if (cellHash01(x, y, z, world.seed, 0x51ed2701) >= NETHER_GEN.glowstoneChance) continue;
         // A small hanging blob: the anchor cell, a drip below, a side bud.
         world.set(x, y, z, BlockId.Glowstone);

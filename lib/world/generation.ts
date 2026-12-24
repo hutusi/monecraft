@@ -206,13 +206,12 @@ function generateTerrain(world: VoxelWorld, cfg: TerrainConfig): void {
   const maxX = world.sizeX - 1;
   const maxZ = world.sizeZ - 1;
 
+  const { blocks } = world;
+  const layer = world.sizeX * world.sizeZ;
+
   // Fast clear and bedrock
-  world.blocks.fill(BlockId.Air);
-  for (let x = 0; x < world.sizeX; x += 1) {
-    for (let z = 0; z < world.sizeZ; z += 1) {
-      world.set(x, 0, z, BlockId.Bedrock);
-    }
-  }
+  blocks.fill(BlockId.Air);
+  blocks.fill(BlockId.Bedrock, 0, layer);
 
   for (let x = 0; x < world.sizeX; x += 1) {
     for (let z = 0; z < world.sizeZ; z += 1) {
@@ -230,15 +229,15 @@ function generateTerrain(world: VoxelWorld, cfg: TerrainConfig): void {
         topBlock = BlockId.Stone;
       }
 
-      for (let y = 1; y <= topY; y += 1) {
+      for (let y = 1, idx = world.index(x, 1, z); y <= topY; y += 1, idx += layer) {
         if (y === topY) {
-          world.set(x, y, z, topBlock);
+          blocks[idx] = topBlock;
         } else if (y > topY - 3) {
-          world.set(x, y, z, topBlock === BlockId.Sand ? BlockId.Sand : BlockId.Dirt);
+          blocks[idx] = topBlock === BlockId.Sand ? BlockId.Sand : BlockId.Dirt;
         } else if (y > topY - 8 && hash2D(x * 0.2 + y * 0.1, z * 0.2) > 0.88) {
-          world.set(x, y, z, BlockId.Cobblestone);
+          blocks[idx] = BlockId.Cobblestone;
         } else {
-          world.set(x, y, z, BlockId.Stone);
+          blocks[idx] = BlockId.Stone;
         }
       }
     }
