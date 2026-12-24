@@ -131,3 +131,18 @@ test("profiles own separate world lists", async ({ page }) => {
   await expect(page.getByText("Bob", { exact: true })).toBeVisible();
   await expect(page.getByText("Alice", { exact: true })).toBeVisible();
 });
+
+test("shared links have a preview picture, and an invite's says nothing about the world", async ({ request }) => {
+  for (const path of ["/", "/join/some-token"]) {
+    const html = await (await request.get(path, { headers: { "user-agent": "Twitterbot/1.0" } })).text();
+    for (const tag of ["og:image", "twitter:image"]) {
+      const image = new RegExp(`<meta (?:property|name)="${tag}" content="([^"]+)"`).exec(html)?.[1];
+      expect(image, `${tag} on ${path}`).toBeTruthy();
+      const { pathname, search } = new URL(image!);
+      const picture = await request.get(pathname + search);
+      expect(picture.headers()["content-type"], `${tag} on ${path}`).toContain("image/png");
+    }
+  }
+  const invite = await (await request.get("/join/some-token")).text();
+  expect(invite).toContain('property="og:title" content="You&#x27;re invited to a Monecraft world"');
+});
