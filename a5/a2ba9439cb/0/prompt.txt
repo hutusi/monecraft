@@ -1,0 +1,7 @@
+<task-notification>
+<task-id>bhc5ncmyt</task-id>
+<tool-use-id>toolu_018hPpFSbMkYiN9kDDoyFiHP</tool-use-id>
+<output-file>/private/tmp/claude-501/-Users-hutusi-workspace-ai-david-monecraft/558c93f1-d5ef-4cf9-b587-b400423ca14c/tasks/bhc5ncmyt.output</output-file>
+<status>failed</status>
+<summary>Background command "Run every browser test on the finished branch" failed with exit code 1</summary>
+</task-notification>
