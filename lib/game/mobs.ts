@@ -1,5 +1,5 @@
 import type { MobFaction, MobKind } from "@/lib/game/types";
-import { createMobModel } from "@/lib/game/mobModel";
+import type { createMobModel } from "@/lib/game/mobModel";
 import { BOSS_HP, HOSTILE_MOB_HP } from "@/lib/game/config";
 
 export type MobTemplate = {
@@ -271,9 +271,4 @@ export function mobHalfHeight(kind: MobKind): number {
   if (template.modelArgs[7] === "fish") return bodyHeight * 0.5 + 0.05;
   const legHeight = Math.max(0.3, bodyHeight * 0.56);
   return Math.max(bodyHeight, legHeight) * 0.5 + 0.2;
-}
-
-/** Builds the Three.js model for a mob kind (renderer side). */
-export function createMobModelForKind(kind: MobKind) {
-  return createMobModel(...MOB_TEMPLATES[kind].modelArgs);
 }

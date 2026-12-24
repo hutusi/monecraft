@@ -1,6 +1,7 @@
 import * as THREE from "three";
 import { BABY_SCALE } from "@/lib/game/config";
-import { createMobModelForKind, MOB_TEMPLATES } from "@/lib/game/mobs";
+import { createMobModelForKind } from "@/lib/game/mobModel";
+import { MOB_TEMPLATES } from "@/lib/game/mobs";
 import type { MobModel } from "@/lib/game/types";
 import type { MobState } from "@/lib/game/engine/state";
 import type { Profession } from "@/lib/game/types";

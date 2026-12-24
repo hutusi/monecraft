@@ -1,5 +1,6 @@
 import { describe, expect, mock, test } from "bun:test";
 import { act, render, screen } from "@testing-library/react";
+import { lazy, type ReactNode } from "react";
 import LoadingCover from "@/components/LoadingCover";
 
 const tick = (ms: number) => act(() => new Promise((resolve) => setTimeout(resolve, ms)));
@@ -31,6 +32,16 @@ describe("LoadingCover", () => {
     expect(screen.getByRole("status")).toBeTruthy();
     rerender(<LoadingCover worldName="Home">{() => <div>the game</div>}</LoadingCover>);
     expect(screen.getByText("the game")).toBeTruthy();
+  });
+
+  test("covers for a game that is still downloading", async () => {
+    let arrive: (module: { default: () => ReactNode }) => void = () => {};
+    const Game = lazy(() => new Promise<{ default: () => ReactNode }>((resolve) => (arrive = resolve)));
+    render(<LoadingCover worldName="Home">{() => <Game />}</LoadingCover>);
+    await tick(200);
+    expect(screen.getByRole("status")).toBeTruthy();
+    await act(async () => arrive({ default: () => <div>the game</div> }));
+    expect(await screen.findByText("the game")).toBeTruthy();
   });
 
   test("still mounts in a background tab, where no frame is ever painted", async () => {

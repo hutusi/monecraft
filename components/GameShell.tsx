@@ -1,8 +1,8 @@
 "use client";
 
-import { useCallback, useEffect, useRef, useState } from "react";
+import { lazy, useCallback, useEffect, useRef, useState } from "react";
 import LoadingCover from "@/components/LoadingCover";
-import MinecraftGame from "@/components/MinecraftGame";
+import { loadGame, loadNetwork, preloadGame, whenIdle } from "@/components/gameBundle";
 import WorldSaveGate from "@/components/WorldSaveGate";
 import AccountProfileSelect from "@/components/menu/AccountProfileSelect";
 import AuthScreen from "@/components/menu/AuthScreen";
@@ -21,7 +21,7 @@ import { type UnreadableReason, UnreadableSaveError } from "@/lib/game/save";
 import { pullCloudSaveIfNewer } from "@/lib/game/cloudSaves";
 import { deleteOnlineWorld, requestJoinTicket, type OnlineWorld } from "@/lib/online/onlineClient";
 import type { OnlineProfile } from "@/lib/online/profilesClient";
-import { connectNetworkSession, type NetworkSession } from "@/lib/net/NetworkSession";
+import type { NetworkSession } from "@/lib/net/NetworkSession";
 import { installUiTiles } from "@/lib/ui/chromeTiles";
 
 /**
@@ -82,6 +82,9 @@ function onlineWorldMeta(world: OnlineWorld, profileId: string): WorldMeta {
     lastPlayedAt: 0
   };
 }
+
+/** Downloaded separately from the menu (gameBundle.ts). Rendered inside a LoadingCover, which shows until it is here and running. */
+const MinecraftGame = lazy(loadGame);
 
 /** How long the welcome gate may wait on the session probe before showing. */
 const AUTH_PROBE_TIMEOUT_MS = 4000;
@@ -273,6 +276,8 @@ export default function GameShell() {
     setConnecting(world.name);
     const ticketProfileId = onlineProfile.id;
     try {
+      // Before the ticket, which expires a minute after it is minted.
+      const { connectNetworkSession } = await loadNetwork();
       // No sign-in pre-check: this is only reachable from account mode, and an
       // expired session just fails the ticket mint into the dialog below.
       const grant = await requestJoinTicket(world.id, ticketProfileId);
@@ -331,6 +336,9 @@ export default function GameShell() {
     // Microtask hop keeps this off the synchronous effect path (cascading-render lint).
     queueMicrotask(() => void resume().finally(() => setReady(true)));
   }, [openWorld]);
+
+  // Fetch the game while the player is still choosing a world.
+  useEffect(() => whenIdle(() => void preloadGame()), []);
 
   // Discover an existing account session so a signed-in reload lands in account
   // mode (offline-first: refreshOnlineUser no-ops until this browser went online).

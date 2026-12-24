@@ -1,4 +1,5 @@
-import { DOOR_BLOCK_IDS, BlockId, isDoorBlock } from "@/lib/world";
+import { BlockId } from "@/lib/world/blocks";
+import { DOOR_BLOCK_IDS, isDoorBlock } from "@/lib/world/doors";
 import {
   EFFECT_FIRE_RESIST_DURATION,
   EFFECT_HASTE_DURATION,

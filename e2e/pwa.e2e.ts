@@ -53,38 +53,48 @@ test("plays single-player fully offline after one online visit", async ({ page, 
     }
   }, WORLDGEN_VERSION);
 
-  // Online warm-up: register the worker and wait for the install precache.
+  // One online visit, no reload: wait until everything the page downloaded —
+  // the menu, then the game it fetches in the background — is in the cache.
   await page.goto("/");
-  await page.evaluate(() => navigator.serviceWorker.ready);
   await page.waitForFunction(
     async () => {
-      const names = await caches.keys();
-      const shellName = names.find((name) => name.startsWith("monecraft-shell-"));
-      const assetName = names.find((name) => name.startsWith("monecraft-assets-"));
-      if (!shellName || !assetName) return false;
-      const shell = await caches.open(shellName);
-      if (!(await shell.match("/"))) return false;
-      const assets = await caches.open(assetName);
-      return (await assets.keys()).length > 0;
+      const shell = (await caches.keys()).find((name) => name.startsWith("monecraft-shell-"));
+      if (!shell || !(await (await caches.open(shell)).match("/"))) return false;
+      const inHtml = new Set([...document.querySelectorAll<HTMLScriptElement>("script[src]")].map((script) => script.src));
+      const scripts = performance
+        .getEntriesByType("resource")
+        .map((entry) => entry.name)
+        .filter((url) => url.includes("/_next/static/") && url.endsWith(".js"));
+      const menuHtml = await (await fetch("/")).text();
+      const beyondMenu = scripts.filter((url) => !menuHtml.includes(new URL(url).pathname));
+      if (beyondMenu.length === 0) return false; // the game isn't here yet
+      const kept = await Promise.all([...inHtml, ...scripts].filter((url) => url.includes("/_next/static/")).map((url) => caches.match(url)));
+      return kept.every(Boolean);
     },
     undefined,
-    { timeout: 30000 }
+    { timeout: 30000, polling: 500 }
   );
-
-  // Reload once so the page itself is worker-controlled, then cut the network.
-  await page.reload();
   await page.waitForFunction(() => navigator.serviceWorker.controller !== null, undefined, { timeout: 30000 });
+  const cachedAssets = () =>
+    page.evaluate(async () => {
+      const name = (await caches.keys()).find((key) => key.startsWith("monecraft-assets-"))!;
+      return (await (await caches.open(name)).keys()).map((request) => request.url).sort();
+    });
+  const downloaded = await cachedAssets();
   await context.setOffline(true);
 
-  // Guard: the emulation really is offline for page-initiated fetches.
-  expect(
-    await page.evaluate(() =>
-      fetch("/api/worlds").then(
-        () => true,
-        () => false
+  // Guard: go on only once the page's requests really fail. Not a one-time
+  // check, because one was once seen to get through right after the switch.
+  await expect
+    .poll(() =>
+      page.evaluate(() =>
+        fetch("/api/worlds").then(
+          () => "online",
+          () => "offline"
+        )
       )
     )
-  ).toBe(false);
+    .toBe("offline");
 
   await page.reload();
   // The navigation must have been served by the worker's cache, not a network
@@ -97,6 +107,10 @@ test("plays single-player fully offline after one online visit", async ({ page, 
   await page.getByTestId("world-e2e-world").click();
   await page.waitForFunction(() => window.__monecraft !== undefined, undefined, { timeout: 30000 });
   await page.waitForFunction(() => window.__monecraft!.renderer.renderedTriangles() > 0, undefined, { timeout: 30000 });
+
+  // Nothing was missing. The emulation doesn't bind the worker after a reload,
+  // so a gap would be filled from the network, unnoticed but for the new entry.
+  expect(await cachedAssets()).toEqual(downloaded);
 
   // The cache never picked up an /api entry, online or offline.
   const cachedApiUrls = await page.evaluate(async () => {

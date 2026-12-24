@@ -74,6 +74,26 @@ test.describe("when something goes wrong", () => {
   });
 });
 
+test.describe("when the game can't be downloaded", () => {
+  // The service worker would answer from its cache, which is its job.
+  test.use({ allowErrors: true, serviceWorkers: "block" });
+
+  test("the page says so, and trying again goes straight into the world", async ({ gamePage: page }) => {
+    const menuHtml = await (await page.request.get("/")).text();
+    let reachable = false;
+    await page.route("**/_next/static/chunks/**", (route) => {
+      const partOfMenu = menuHtml.includes(new URL(route.request().url()).pathname);
+      return reachable || partOfMenu ? route.continue() : route.abort();
+    });
+    await page.reload();
+    await expect(page.getByText("The game couldn't be downloaded")).toBeVisible();
+    await expect(page.getByRole("alert").filter({ hasText: "Check your connection" })).toBeVisible();
+    reachable = true;
+    await page.getByRole("button", { name: "Try again" }).click();
+    await page.waitForFunction(() => window.__monecraft !== undefined, undefined, { timeout: 30000 });
+  });
+});
+
 test("the loading screen names the world and is gone once the world is drawn", async ({ gamePage: page }) => {
   await expect(page.locator(".world-loading")).toHaveCount(0);
   // Again on a reload, with the page itself noting the moment it appears: a

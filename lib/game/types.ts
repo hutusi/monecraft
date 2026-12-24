@@ -1,5 +1,5 @@
 import * as THREE from "three";
-import { BlockId, type WorldType } from "@/lib/world";
+import type { BlockId, WorldType } from "@/lib/world";
 import type { GameMode } from "./gameModes";
 import type { Difficulty } from "./difficulties";
 

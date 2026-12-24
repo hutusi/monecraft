@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useState, type ReactNode } from "react";
+import { Suspense, useCallback, useEffect, useState, type ReactNode } from "react";
 
 /** A background tab never paints, so never runs the frames we wait for: mount anyway after this long. */
 const PAINT_FALLBACK_MS = 150;
@@ -38,7 +38,8 @@ export default function LoadingCover({ worldName, children }: LoadingCoverProps)
 
   return (
     <>
-      {painted && children ? children(onReady) : null}
+      {/* The game is a lazy download: while it is still on its way, the cover is all there is to show. */}
+      {painted && children ? <Suspense fallback={null}>{children(onReady)}</Suspense> : null}
       {ready ? null : (
         <div className="world-loading" role="status">
           <div className="world-loading-name">{worldName}</div>

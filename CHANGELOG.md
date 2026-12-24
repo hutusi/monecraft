@@ -41,6 +41,7 @@ All notable changes to this project are documented in this file.
 
 ### Changed
 
+- **The menu opens faster**: it no longer waits for the whole game to download first, which cuts the JavaScript it needs by more than half (416 KB to 193 KB). The game itself is fetched quietly while you're in the menu, and playing offline after a single visit still works.
 - **Online world lists load only what they show**: listing worlds, opening an invite or joining used to pull every world's complete save out of the database along the way. Now only downloading a save reads it.
 - **Building and mining no longer make the game stutter**: placing or breaking a block used to rebuild everything in sight, freezing the picture for up to half a second, and so did every 20 blocks walked. The world is now drawn in 16×16 chunks: an edit redraws only the chunk it touches (a couple of milliseconds), and new terrain fills in gradually as you move. The minimap updates the same way.
 - **The world takes about half the graphics memory**: terrain geometry is stored more compactly, with no visible difference, which helps phones and integrated graphics most.
