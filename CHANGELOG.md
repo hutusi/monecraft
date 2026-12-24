@@ -41,6 +41,7 @@ All notable changes to this project are documented in this file.
 
 ### Changed
 
+- **Online world lists load only what they show**: listing worlds, opening an invite or joining used to pull every world's complete save out of the database along the way. Now only downloading a save reads it.
 - **Building and mining no longer make the game stutter**: placing or breaking a block used to rebuild everything in sight, freezing the picture for up to half a second, and so did every 20 blocks walked. The world is now drawn in 16×16 chunks: an edit redraws only the chunk it touches (a couple of milliseconds), and new terrain fills in gradually as you move. The minimap updates the same way.
 - **The world takes about half the graphics memory**: terrain geometry is stored more compactly, with no visible difference, which helps phones and integrated graphics most.
 - **Worlds open much faster**: calculating the light for a world, the slowest step of opening one, takes about a sixth of the time and no longer allocates its 39 MB buffer twice; generating the terrain takes less than half. Worlds come out exactly the same, block for block.

@@ -141,6 +141,10 @@ call **after** the local write commits: the cursor claims this device HOLDS
 that save, so advancing it past a failed write would make every later open
 read the remote as "not ahead" and refuse to adopt it.
 
+**Only `getSaveBlob` reads the blob.** Every other query in `worldsService.ts` selects
+`worldColumns`, the table's columns minus `saveBlob`: a bare `select()` on `worlds`
+would fetch megabytes per row to show a name.
+
 **Save-blob access is `sp-cloud`-only — both verbs.** Both kinds keep their blob
 in the same `worlds.saveBlob` column, but they do not share its ownership: an
 `sp-cloud` blob **is** the client's upload, while an `mp` blob is the game
