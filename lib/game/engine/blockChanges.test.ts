@@ -34,3 +34,30 @@ describe("edit journal", () => {
     expect(tracker.drainEdits()).toEqual([]);
   });
 });
+
+describe("saved changes keep their worldgen baseline", () => {
+  /** A generated stone floor with `saved` replayed onto it, as at boot. */
+  function reload(saved: Array<[number, number]>) {
+    const world = new VoxelWorld(8, 8, 8);
+    world.set(1, 2, 3, BlockId.Stone);
+    const tracker = createBlockChangeTracker(world);
+    tracker.applySavedChanges(saved);
+    return { world, tracker };
+  }
+  const idx = new VoxelWorld(8, 8, 8).index(1, 2, 3);
+
+  // Compared against the loaded value instead, re-placing the same block read as
+  // "back to normal" and left the save — so the next load put the stone back.
+  test("breaking a saved block and placing it again still saves it", () => {
+    const { tracker } = reload([[idx, BlockId.Planks]]);
+    tracker.set(1, 2, 3, BlockId.Air);
+    tracker.set(1, 2, 3, BlockId.Planks);
+    expect(tracker.changes()).toEqual([[idx, BlockId.Planks]]);
+  });
+
+  test("restoring the generated block after a reload drops the delta", () => {
+    const { tracker } = reload([[idx, BlockId.Planks]]);
+    tracker.set(1, 2, 3, BlockId.Stone);
+    expect(tracker.changes()).toEqual([]);
+  });
+});

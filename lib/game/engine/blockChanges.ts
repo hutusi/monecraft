@@ -61,6 +61,11 @@ export function createBlockChangeTracker(world: VoxelWorld): BlockChangeTracker 
         const z = Math.floor(rem / world.sizeX);
         const x = rem - z * world.sizeX;
         if (!world.inBounds(x, y, z)) continue;
+        // The world still holds the generated block here; once overwritten it
+        // can't be told apart from an edit. Without it, set() took the SAVED
+        // block for the baseline, so breaking it and placing it back dropped the
+        // delta — and the next load brought the terrain back in its place.
+        if (!baselineByIndex.has(idx)) baselineByIndex.set(idx, world.get(x, y, z));
         world.set(x, y, z, block as BlockId);
         changedBlocks.set(idx, block);
       }
