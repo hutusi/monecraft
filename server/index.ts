@@ -34,7 +34,8 @@ const persistence = process.env.PERSISTENCE === "memory" ? createMemoryPersisten
 const registry = new RoomRegistry(persistence, MAX_ROOMS);
 registry.startSweeper();
 
-const forbidden = new Response("forbidden", { status: 403 });
+/** Built per request: a Response body can only be sent once. */
+const forbidden = () => new Response("forbidden", { status: 403 });
 /** Bearer-token gate shared by every /rooms* admin endpoint. Absent ADMIN_TOKEN = always denied. */
 function authorized(request: Request): boolean {
   const token = request.headers.get("authorization")?.replace(/^Bearer /, "");
@@ -55,20 +56,20 @@ const server = Bun.serve<SocketData>({
     const url = new URL(request.url);
     if (url.pathname === "/health") return Response.json({ ok: true, rooms: registry.diagnostics().length });
     if (url.pathname === "/rooms") {
-      if (!authorized(request)) return forbidden;
+      if (!authorized(request)) return forbidden();
       return Response.json({ rooms: registry.diagnostics() });
     }
     // GET /rooms/:id/log — the replay ring buffer for offline debugging.
     const logMatch = url.pathname.match(/^\/rooms\/([^/]+)\/log$/);
     if (logMatch) {
-      if (!authorized(request)) return forbidden;
+      if (!authorized(request)) return forbidden();
       const room = registry.getExisting(decodeURIComponent(logMatch[1]));
       return room ? Response.json(room.logDump()) : new Response("no such room", { status: 404 });
     }
     // POST /rooms/:id/kick/:playerId — owner-initiated eject (via the web API's admin token).
     const kickMatch = url.pathname.match(/^\/rooms\/([^/]+)\/kick\/([^/]+)$/);
     if (kickMatch && request.method === "POST") {
-      if (!authorized(request)) return forbidden;
+      if (!authorized(request)) return forbidden();
       const room = registry.getExisting(decodeURIComponent(kickMatch[1]));
       const kicked = room?.kick(decodeURIComponent(kickMatch[2])) ?? false;
       return Response.json({ kicked });
