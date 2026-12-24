@@ -1,0 +1,7 @@
+<task-notification>
+<task-id>b1s5gmori</task-id>
+<tool-use-id>REDACTED</tool-use-id>
+<output-file>/private/tmp/claude-501/-Users-hutusi-workspace-ai-david-monecraft/558c93f1-d5ef-4cf9-b587-b400423ca14c/tasks/b1s5gmori.output</output-file>
+<status>failed</status>
+<summary>Background command "Build and run all browser tests on the frozen group 2 copy" failed with exit code 1</summary>
+</task-notification>
