@@ -1,6 +1,6 @@
 import { eq } from "drizzle-orm";
 import { db as liveDb, schema, type Db } from "@/db";
-import { readSave } from "@/lib/game/save";
+import { readSaveValue, UnreadableSaveError } from "@/lib/game/save";
 import type { SaveData } from "@/lib/game/types";
 
 /**
@@ -21,6 +21,12 @@ export type WorldRecord = {
 };
 
 export type Persistence = {
+  /**
+   * Null: no such world. `save: null`: the world has never been saved. A save
+   * that exists but can't be read REJECTS with UnreadableSaveError — a room
+   * booted without it would be a fresh world, and its first interval persist
+   * would replace the players' real one.
+   */
   loadWorld(worldId: string): Promise<WorldRecord | null>;
   storeWorld(worldId: string, blob: Uint8Array, saveVersion: number): Promise<void>;
 };
@@ -67,25 +73,28 @@ async function gunzipBounded(blob: Uint8Array, maxBytes: number): Promise<string
 }
 
 /**
- * Parses a stored gzipped SaveData blob through the full readSave
- * validation/migration chain, bounded by MAX_DECOMPRESSED_SAVE_BYTES.
+ * Parses a stored gzipped SaveData blob through the full save
+ * validation/migration chain, bounded by MAX_DECOMPRESSED_SAVE_BYTES. Rejects
+ * with UnreadableSaveError rather than returning null: the bytes exist, so
+ * "no save" is never the answer here.
  *
  * Since save PUT is `sp-cloud`-only (lib/online/worldsService.ts) a room should
  * only ever read blobs the server itself wrote, so the bound is depth rather
  * than a live vector — but this is the seam where stored bytes become engine
  * state, and it should not trust the row on the far side of it.
  */
-export async function parseSaveBlob(blob: Uint8Array, maxBytes = MAX_DECOMPRESSED_SAVE_BYTES): Promise<SaveData | null> {
+export async function parseSaveBlob(blob: Uint8Array, maxBytes = MAX_DECOMPRESSED_SAVE_BYTES): Promise<SaveData> {
+  const json = await gunzipBounded(blob, maxBytes);
+  if (json === null) throw new UnreadableSaveError("corrupt");
+  let value: unknown;
   try {
-    // readSave via a one-key Storage shim, so the entire migration + validation
-    // pipeline applies to server-loaded saves too.
-    const json = await gunzipBounded(blob, maxBytes);
-    if (json === null) return null;
-    const shim = { getItem: () => json } as unknown as Storage;
-    return readSave("blob", shim);
-  } catch {
-    return null;
+    value = JSON.parse(json);
+  } catch (cause) {
+    throw new UnreadableSaveError("corrupt", { cause });
   }
+  const result = readSaveValue(value);
+  if (!result.ok) throw new UnreadableSaveError(result.reason);
+  return result.save;
 }
 
 export function createDrizzlePersistence(database: Db = liveDb()): Persistence {

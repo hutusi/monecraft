@@ -574,6 +574,9 @@ None affect single-player, and none are save-sensitive.
   → `4008` kick).
 - **Persistence** — `PERSIST_INTERVAL_TICKS` (`1200` = 60 s dirty-persist; also
   the crash-loss bound), idle-evict at 5 min (`roomRegistry.ts`).
+- **Fault tolerance** — `MAX_FAILED_TICKS` (`20` = 1 s, `room.ts`): consecutive
+  throwing ticks before a room is dropped without saving. Lower gives up on
+  worlds that would have recovered; higher keeps players in a frozen one longer.
 - **Nether shard linger** — `NETHER_SHARD_LINGER_MS` (env, default `60000`):
   how long a room keeps its EMPTY nether engine before persisting and dropping
   it (~40 MB back). Longer = snappier there-and-back trips (no worldgen

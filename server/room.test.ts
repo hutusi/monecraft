@@ -77,6 +77,20 @@ describe("room lifecycle", () => {
     expect(room.playerCount()).toBe(2);
   });
 
+  // The world sync is gzipped off-thread, so a join has a gap in the middle.
+  test("a player whose socket closes mid-join is not left seated, or announced", async () => {
+    const { room } = await makeRoom();
+    const a = fakeSink();
+    await room.join(claimsFor("alice", "w1", "owner"), a);
+    const b = fakeSink();
+    const joining = room.join(claimsFor("bob", "w1"), b);
+    room.leave("bob", b); // what the socket's close handler does
+    expect(await joining).toBe(false);
+    expect(room.playerCount()).toBe(1);
+    expect(a.messagesOf("playerJoined")).toHaveLength(0);
+    expect(b.frames.some((f) => f.kind === "binary")).toBe(false);
+  });
+
   test("a 9th join is refused with ROOM_FULL", async () => {
     const { room } = await makeRoom();
     for (let i = 0; i < 8; i += 1) expect(await room.join(claimsFor(`p${i}`, "w1"), fakeSink())).toBe(true);

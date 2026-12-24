@@ -19,24 +19,29 @@ const SECRET = "smoke-secret";
 const ADMIN = "smoke-admin";
 let proc: ReturnType<typeof Bun.spawn> | null = null;
 
-beforeAll(async () => {
-  proc = Bun.spawn(["bun", "server/index.ts"], {
+/** Spawns the real server and waits for /health to answer. */
+async function startServer(port: number, env: Record<string, string>): Promise<ReturnType<typeof Bun.spawn>> {
+  const spawned = Bun.spawn(["bun", "server/index.ts"], {
     cwd: import.meta.dir + "/..",
-    env: { ...process.env, PORT: String(PORT), GAME_TICKET_SECRET: SECRET, PERSISTENCE: "memory", ADMIN_TOKEN: ADMIN },
+    env: { ...process.env, PORT: String(port), GAME_TICKET_SECRET: SECRET, ADMIN_TOKEN: ADMIN, ...env },
     stdout: "pipe",
     stderr: "pipe"
   });
-  // Wait for /health to answer.
   for (let i = 0; i < 100; i += 1) {
     try {
-      const response = await natives.fetch(`http://localhost:${PORT}/health`);
-      if (response.ok) return;
+      const response = await natives.fetch(`http://localhost:${port}/health`);
+      if (response.ok) return spawned;
     } catch {
       /* not up yet */
     }
     await new Promise((resolve) => setTimeout(resolve, 100));
   }
+  spawned.kill();
   throw new Error("game server did not come up");
+}
+
+beforeAll(async () => {
+  proc = await startServer(PORT, { PERSISTENCE: "memory" });
 }, 20000);
 
 afterAll(() => {
@@ -99,4 +104,51 @@ describe("game server over a real socket", () => {
 
     expect((await natives.fetch(`http://localhost:${PORT}/rooms/does-not-exist/log`, auth)).status).toBe(404);
   });
+
+  // Runs after the first test on purpose: the room must be warm, or the join is
+  // still loading the world when the socket goes and never gets as far as a seat.
+  test("sockets that vanish right after hello leave nobody seated", async () => {
+    const join = async (id: string) => {
+      const ticket = await signTicket({ sub: id, wid: "smoke-world", name: id, skinId: null, role: "member", pv: PROTOCOL_VERSION }, SECRET);
+      const ws = new natives.WebSocket(`ws://localhost:${PORT}/ws`);
+      await new Promise<void>((resolve) => {
+        ws.onclose = () => resolve();
+        ws.onopen = () => {
+          ws.send(JSON.stringify({ t: "hello", ticket, protocol: PROTOCOL_VERSION }));
+          ws.close();
+        };
+      });
+    };
+    await Promise.all(["ghost-1", "ghost-2", "ghost-3"].map(join));
+    const seated = async () => {
+      const auth = { headers: { authorization: `Bearer ${ADMIN}` } };
+      const { rooms } = (await (await natives.fetch(`http://localhost:${PORT}/rooms`, auth)).json()) as { rooms: Array<{ worldId: string; players: number }> };
+      return rooms.find((room) => room.worldId === "smoke-world")!.players;
+    };
+    await Bun.sleep(500); // every join has either finished or been abandoned by now
+    expect(await seated()).toBe(0);
+  }, 15000);
+});
+
+describe("game server with its database down", () => {
+  // The query's rejection used to go unhandled, which exits the process — and
+  // with it every world being played.
+  test("a join is told to retry, and the process survives it", async () => {
+    const port = PORT + 1;
+    // Port 1 refuses connections immediately.
+    const server = await startServer(port, { PERSISTENCE: "postgres", DATABASE_URL: "postgres://nobody:none@127.0.0.1:1/none" });
+    try {
+      const ticket = await signTicket({ sub: "p", wid: "w", name: "P", skinId: null, role: "owner", pv: PROTOCOL_VERSION }, SECRET);
+      const ws = new natives.WebSocket(`ws://localhost:${port}/ws`);
+      const code = await new Promise<number>((resolve) => {
+        ws.onclose = (event) => resolve(event.code);
+        ws.onopen = () => ws.send(JSON.stringify({ t: "hello", ticket, protocol: PROTOCOL_VERSION }));
+      });
+      expect(code).toBe(1011);
+      expect((await natives.fetch(`http://localhost:${port}/health`)).ok).toBe(true);
+      expect(server.exitCode).toBeNull();
+    } finally {
+      server.kill();
+    }
+  }, 40000);
 });

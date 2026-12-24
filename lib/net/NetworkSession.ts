@@ -27,6 +27,7 @@ import {
   CLOSE_PROTOCOL_MISMATCH,
   CLOSE_ROOM_FULL,
   CLOSE_SLOW_CLIENT,
+  CLOSE_WORLD_FAULT,
   PROTOCOL_VERSION,
   RECONNECT_DELAYS_MS,
   type MobPose,
@@ -84,7 +85,7 @@ export type NetworkSessionOptions = {
 };
 
 /** Closes we don't retry: the door said no, or we'd just be kicked again. */
-const FATAL_CLOSES = new Set<number>([CLOSE_BAD_TICKET, CLOSE_PROTOCOL_MISMATCH, CLOSE_ROOM_FULL, CLOSE_KICKED, CLOSE_SLOW_CLIENT]);
+const FATAL_CLOSES = new Set<number>([CLOSE_BAD_TICKET, CLOSE_PROTOCOL_MISMATCH, CLOSE_ROOM_FULL, CLOSE_KICKED, CLOSE_WORLD_FAULT, CLOSE_SLOW_CLIENT]);
 
 /** Commands that never leave the client: pure presentation on the replica. */
 const LOCAL_COMMANDS = new Set<Command["type"]>(["toggleInventory", "toggleAdvancements", "toggleDebug", "toggleCameraView", "pause", "resume"]);

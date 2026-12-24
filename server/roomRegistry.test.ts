@@ -1,4 +1,5 @@
-import { describe, expect, test } from "bun:test";
+import { describe, expect, spyOn, test } from "bun:test";
+import { CLOSE_WORLD_FAULT, PROTOCOL_VERSION } from "@/lib/net/protocol";
 import { createMemoryPersistence } from "./persistence";
 import { RoomRegistry } from "./roomRegistry";
 
@@ -180,5 +181,79 @@ describe("RoomRegistry", () => {
     await sweep;
     await shutdown;
     expect(shutdownDone).toBe(true);
+  }, 120_000);
+
+  // Loading it as "no save yet" would boot a fresh world whose first interval
+  // persist replaces the players' real one.
+  test("a world whose save can't be read is refused, and its blob is never written", async () => {
+    const persistence = createMemoryPersistence();
+    const damaged = new Uint8Array([1, 2, 3]);
+    persistence.blobs.set("w-bad", damaged);
+    const registry = new RoomRegistry(persistence, 1, () => 0);
+    await expect(registry.getOrLoad("w-bad")).rejects.toMatchObject({ name: "UnreadableSaveError", reason: "corrupt" });
+    expect(registry.getExisting("w-bad")).toBeNull();
+    await registry.shutdownAll();
+    expect(persistence.blobs.get("w-bad")).toBe(damaged);
+  });
+
+  test("a failed load gives its slot back, so the next join can try again", async () => {
+    const persistence = createMemoryPersistence();
+    const load = persistence.loadWorld;
+    persistence.loadWorld = () => Promise.reject(new Error("db down"));
+    const registry = new RoomRegistry(persistence, 1, () => 0);
+    await expect(registry.getOrLoad("w-db")).rejects.toThrow("db down");
+    persistence.loadWorld = load;
+    expect(await registry.getOrLoad("w-db")).not.toBeNull();
+    await registry.shutdownAll();
+  }, 120_000);
+
+  // Rooms share one process and one timer thread: an escaping tick error exits
+  // it. Real timers on purpose — that's the path the error would escape through.
+  test("a room that throws every tick is retired unsaved, while its neighbour keeps ticking", async () => {
+    const persistence = createMemoryPersistence();
+    const registry = new RoomRegistry(persistence, 2);
+    const broken = (await registry.getOrLoad("w-broken"))!;
+    const healthy = (await registry.getOrLoad("w-healthy"))!;
+    const closes: number[] = [];
+    await broken.join(
+      { sub: "p", wid: "w-broken", name: "P", skinId: null, role: "owner", pv: PROTOCOL_VERSION, iat: 0, exp: 9999999999 },
+      { send() {}, close: (code) => void closes.push(code), bufferedAmount: () => 0 }
+    );
+    const logged = spyOn(console, "error").mockImplementation(() => {});
+    try {
+      broken.engine.step = () => {
+        throw new Error("poisoned state");
+      };
+      const before = healthy.diagnostics().tick;
+      for (let i = 0; i < 100 && registry.getExisting("w-broken"); i += 1) await Bun.sleep(100);
+      expect(registry.getExisting("w-broken")).toBeNull();
+      expect(closes).toEqual([CLOSE_WORLD_FAULT]);
+      expect(persistence.blobs.has("w-broken")).toBe(false); // the last good save stands
+      expect(healthy.diagnostics().tick).toBeGreaterThan(before);
+    } finally {
+      logged.mockRestore();
+      await registry.shutdownAll();
+    }
+  }, 120_000);
+
+  test("an occasional failed tick doesn't cost anyone their room", async () => {
+    const registry = new RoomRegistry(createMemoryPersistence(), 1);
+    const room = (await registry.getOrLoad("w-hiccup"))!;
+    const logged = spyOn(console, "error").mockImplementation(() => {});
+    try {
+      const step = room.engine.step.bind(room.engine);
+      let calls = 0;
+      room.engine.step = (dt) => {
+        calls += 1;
+        if (calls % 2 === 0) throw new Error("hiccup");
+        step(dt);
+      };
+      for (let i = 0; i < 100 && calls < 45; i += 1) await Bun.sleep(100); // well past 20 failures, never 2 in a row
+      expect(calls).toBeGreaterThanOrEqual(45);
+      expect(registry.getExisting("w-hiccup")).toBe(room);
+    } finally {
+      logged.mockRestore();
+      await registry.shutdownAll();
+    }
   }, 120_000);
 });

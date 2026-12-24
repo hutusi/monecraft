@@ -1,9 +1,6 @@
-import { decodeClientFrame } from "@/lib/net/codec";
-import { CLOSE_BAD_TICKET, CLOSE_PROTOCOL_MISMATCH, CLOSE_ROOM_FULL, PROTOCOL_VERSION } from "@/lib/net/protocol";
-import { verifyTicket } from "@/lib/net/tickets";
 import { createDrizzlePersistence, createMemoryPersistence } from "./persistence";
 import { RoomRegistry } from "./roomRegistry";
-import type { Room, ClientSink } from "./room";
+import { createSocketHandlers, newSocketData, type SocketData } from "./socketHandlers";
 
 /**
  * The game server: one Bun process hosting many world rooms over WebSocket.
@@ -17,13 +14,13 @@ import type { Room, ClientSink } from "./room";
  *
  * The socket handshake: the FIRST frame must be a valid `hello` carrying a
  * live ticket (minted by the web app) and a matching protocol version, within
- * 5 seconds — anything else closes the socket with a 4xxx code.
+ * 5 seconds — anything else closes the socket with a 4xxx code
+ * (server/socketHandlers.ts).
  */
 
 const PORT = Number.parseInt(process.env.PORT ?? "8080", 10);
 const SECRET = process.env.GAME_TICKET_SECRET;
 const MAX_ROOMS = Number.parseInt(process.env.MAX_ROOMS ?? "6", 10);
-const HELLO_DEADLINE_MS = 5000;
 
 if (!SECRET) {
   console.error("GAME_TICKET_SECRET is required (see .env.example)");
@@ -42,13 +39,7 @@ function authorized(request: Request): boolean {
   return Boolean(process.env.ADMIN_TOKEN) && token === process.env.ADMIN_TOKEN;
 }
 
-type SocketData = {
-  helloTimer: ReturnType<typeof setTimeout> | null;
-  room: Room | null;
-  playerId: string | null;
-  /** THIS socket's sink identity — scopes the close-time leave so a replaced socket's late close can't tear down its successor. */
-  sink: ClientSink | null;
-};
+const sockets = createSocketHandlers({ secret: SECRET, getRoom: (worldId) => registry.getOrLoad(worldId) });
 
 const server = Bun.serve<SocketData>({
   port: PORT,
@@ -75,7 +66,7 @@ const server = Bun.serve<SocketData>({
       return Response.json({ kicked });
     }
     if (url.pathname === "/ws") {
-      const upgraded = bunServer.upgrade(request, { data: { helloTimer: null, room: null, playerId: null, sink: null } satisfies SocketData });
+      const upgraded = bunServer.upgrade(request, { data: newSocketData() });
       if (upgraded) return undefined as unknown as Response;
       return new Response("expected a websocket", { status: 426 });
     }
@@ -86,44 +77,9 @@ const server = Bun.serve<SocketData>({
     // 3–5× and browsers negotiate it automatically. Dedicated 16 KB windows:
     // ≤24 sockets (8 players × MAX_ROOMS) costs ~1 MB, trivial on the VM.
     perMessageDeflate: { compress: "16KB", decompress: true },
-    open(ws) {
-      ws.data.helloTimer = setTimeout(() => ws.close(CLOSE_BAD_TICKET, "no hello"), HELLO_DEADLINE_MS);
-    },
-    async message(ws, raw) {
-      const message = decodeClientFrame(typeof raw === "string" ? raw : null);
-      if (!message) return;
-
-      // Pre-admission: only a valid hello gets past this block.
-      if (!ws.data.room) {
-        if (message.t !== "hello") return;
-        if (ws.data.helloTimer) clearTimeout(ws.data.helloTimer);
-        if (message.protocol !== PROTOCOL_VERSION) return ws.close(CLOSE_PROTOCOL_MISMATCH, `server speaks v${PROTOCOL_VERSION}`);
-        const claims = await verifyTicket(message.ticket, SECRET!);
-        if (!claims || claims.pv !== PROTOCOL_VERSION) return ws.close(CLOSE_BAD_TICKET, "invalid ticket");
-        const room = await registry.getOrLoad(claims.wid);
-        if (!room) return ws.close(CLOSE_ROOM_FULL, "no room available");
-        const sink: ClientSink = {
-          send: (data) => void ws.send(data),
-          close: (code, reason) => ws.close(code, reason),
-          bufferedAmount: () => ws.getBufferedAmount()
-        };
-        if (await room.join(claims, sink)) {
-          ws.data.room = room;
-          ws.data.playerId = claims.sub;
-          ws.data.sink = sink;
-        }
-        return;
-      }
-
-      if (ws.data.playerId) await ws.data.room.handleMessage(ws.data.playerId, message);
-    },
-    close(ws) {
-      if (ws.data.helloTimer) clearTimeout(ws.data.helloTimer);
-      // Scoped to THIS socket's sink: a reconnect replaces the conn before the
-      // old socket's close fires, and that late close must not evict the
-      // fresh session (leave would otherwise match by playerId alone).
-      if (ws.data.room && ws.data.playerId && ws.data.sink) ws.data.room.leave(ws.data.playerId, ws.data.sink);
-    }
+    open: sockets.open,
+    message: sockets.message,
+    close: sockets.close
   }
 });
 

@@ -321,6 +321,23 @@ version guard, so overlapping writes race and the older can land last. The flag
 clears against the snapshot actually composed (a mutation mid-write stays
 dirty), and a failed write re-marks the room rather than dropping the state.
 
+**One failure stays one failure.** Every room shares the process and its timer
+thread, and an unhandled rejection or a throw out of a timer exits it, so nothing
+may escape its own socket or its own room:
+
+- `server/socketHandlers.ts` owns a socket's phases (`new → joining → joined →
+closed`). An error while joining or handling a frame is logged and closes that
+  socket with a retryable `1011` — so a database outage delays joins instead of
+  ending every session. A socket that closes at any point of the join leaves the
+  room again; otherwise the player would stay seated with no connection, and the
+  room would never go idle or give its `MAX_ROOMS` slot back.
+- A tick that throws costs that room one tick. After `MAX_FAILED_TICKS` in a row
+  the registry **retires** the room: closed with `4006` and deliberately not
+  persisted, so the next join loads the last good save (≤60 s old) rather than
+  the state that broke it.
+- A stored save that exists but can't be read refuses the join with `4006`. It
+  never loads as "no save", because the fresh room would persist over it.
+
 **Single instance, by design.** Rooms live in the process's memory
 (`server/roomRegistry.ts`) with no cross-instance coordination — Postgres holds
 world _saves_, not live rooms. Run **exactly one** game-server instance:

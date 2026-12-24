@@ -1,5 +1,6 @@
 import { Room } from "./room";
 import type { Persistence } from "./persistence";
+import { CLOSE_WORLD_FAULT } from "@/lib/net/protocol";
 
 /**
  * The rooms this process hosts: loaded on first join, evicted (persist +
@@ -29,7 +30,12 @@ export class RoomRegistry {
     this.sweeper ??= setInterval(() => void this.sweepIdle(), 30_000);
   }
 
-  /** The room for a world, loading it from persistence on first use. Null: unknown world, at capacity, or shutting down. */
+  /**
+   * The room for a world, loading it from persistence on first use. Null: unknown
+   * world, at capacity, or shutting down. Rejects when the load itself fails (the
+   * database is down, or the stored save can't be read); nothing is registered,
+   * so the next join simply tries again.
+   */
   async getOrLoad(worldId: string): Promise<Room | null> {
     // Once shutdownAll has started, refuse new loads so its drain awaits a fixed
     // set — a load admitted here could register in `rooms` after the drain
@@ -50,12 +56,32 @@ export class RoomRegistry {
       const record = await this.persistence.loadWorld(worldId);
       if (!record) return null;
       const room = new Room(record, this.persistence, this.now);
-      room.start();
+      room.start(() => this.retire(worldId, room));
       this.rooms.set(worldId, room);
       return room;
     })().finally(() => this.loading.delete(worldId));
     this.loading.set(worldId, promise);
     return promise;
+  }
+
+  /**
+   * Drops a room whose simulation keeps failing. Deliberately NOT persisted: the
+   * state that breaks every tick would come back with the next load, while the
+   * last interval persist is at most a minute old and ran fine. The close code is
+   * fatal so clients don't reconnect in a loop that reloads (and re-breaks) the
+   * world every few seconds on the thread all rooms share.
+   */
+  private retire(worldId: string, room: Room): void {
+    if (this.rooms.get(worldId) !== room) return;
+    console.error(`room ${worldId} retired after repeated tick failures`);
+    this.rooms.delete(worldId);
+    try {
+      room.stop(CLOSE_WORLD_FAULT, "this world stopped working; rejoin to load its last save");
+    } catch (err) {
+      // stop() closes every socket first; a broken engine can still throw while
+      // giving its players up, and nobody is left who needs that to succeed.
+      console.error(`room ${worldId} did not stop cleanly:`, err);
+    }
   }
 
   /** A currently-loaded room, or null (admin endpoints operate on live rooms only, never load one). */

@@ -131,6 +131,7 @@ const CLIENT_LOCAL_STATS = new Set(["play_time", "distance_walked"]);
 
 const PERSIST_INTERVAL_TICKS = 20 * 60; // 60s
 const KEYFRAME_INTERVAL_TICKS = 20 * 5; // 5s
+const MAX_FAILED_TICKS = 20; // 1s of nothing but errors
 const DAY_INTERVAL_TICKS = 20; // 1s
 const POSE_CHECKPOINT_TICKS = 20; // 1s — log pose anchors between commands
 const MOB_DEADBAND_SQ = 0.05 * 0.05;
@@ -184,6 +185,8 @@ export class Room {
   private readonly persistence: Persistence;
   private ticker: FixedTicker | null = null;
   private tickCount = 0;
+  /** Consecutive ticks that threw (see guardedTick). */
+  private failedTicks = 0;
   /**
    * Marks state a store must not miss. It is NOT the whole trigger: an occupied
    * room persists on the interval regardless (see tick()), because only five
@@ -399,14 +402,27 @@ export class Room {
     this.dirtySinceStore = true;
   }
 
-  /** Starts the 20 Hz ticker (index.ts calls this once after construction). */
-  start(setTimer?: (fn: () => void, ms: number) => ReturnType<typeof setTimeout>, clearTimer?: (id: ReturnType<typeof setTimeout>) => void): void {
-    this.ticker = createFixedTicker({
-      onTick: (dt) => this.tick(dt),
-      now: () => this.now(),
-      ...(setTimer ? { setTimer } : {}),
-      ...(clearTimer ? { clearTimer } : {})
-    });
+  /** Starts the 20 Hz ticker (the registry calls this once after construction). `onFault`: the simulation keeps throwing — drop this room. */
+  start(onFault: () => void = () => {}): void {
+    this.ticker = createFixedTicker({ onTick: (dt) => this.guardedTick(dt, onFault), now: () => this.now() });
+  }
+
+  /**
+   * One tick that can't take its neighbours down: the timer callback is shared
+   * process-wide ground, and an escaping throw would exit the process with every
+   * other room in it. An isolated failure costs one tick; a run of them means
+   * this world's state is broken, and the room is handed back to be dropped.
+   */
+  private guardedTick(dt: number, onFault: () => void): void {
+    if (this.failedTicks >= MAX_FAILED_TICKS) return; // already faulted; a catch-up burst may still be draining
+    try {
+      this.tick(dt);
+      this.failedTicks = 0;
+    } catch (error) {
+      this.failedTicks += 1;
+      if (this.failedTicks === 1) console.error(`room ${this.worldId} tick ${this.tickCount} failed:`, error);
+      if (this.failedTicks === MAX_FAILED_TICKS) onFault();
+    }
   }
 
   playerCount(): number {
@@ -446,7 +462,7 @@ export class Room {
     if (this.commandLog.length > this.commandLogSize) this.commandLog.splice(0, this.commandLog.length - this.commandLogSize);
   }
 
-  /** Admits a verified ticket onto a socket: joins the engine and syncs the world. */
+  /** Admits a verified ticket onto a socket: joins the engine and syncs the world. False: refused, or gone before the sync was ready. */
   async join(claims: TicketClaims, sink: ClientSink): Promise<boolean> {
     // A reconnecting member already owns a slot — only a genuinely NEW player
     // counts against capacity, so a dropped socket can always come back.
@@ -504,7 +520,12 @@ export class Room {
         players: this.roster()
       })
     );
-    sink.send(await gzipWorldSync(this.buildWorldSync(shard)));
+    const sync = await gzipWorldSync(this.buildWorldSync(shard));
+    // The socket may have closed (or been replaced) while that compressed; the
+    // leave already ran, so announcing the player now would leave a ghost on
+    // everyone else's roster.
+    if (this.clients.get(claims.sub) !== conn) return false;
+    sink.send(sync);
     this.broadcast({ t: "playerJoined", player: this.rosterEntry(player, conn) }, claims.sub);
     return true;
   }
@@ -681,9 +702,9 @@ export class Room {
   }
 
   /** Stops the tick loop and closes every socket — no persist (the caller owns that). */
-  stop(): void {
+  stop(code: number = CLOSE_SERVER_SHUTDOWN, reason = "server restarting"): void {
     this.ticker?.stop();
-    for (const conn of this.clients.values()) conn.sink.close(CLOSE_SERVER_SHUTDOWN, "server restarting");
+    for (const conn of this.clients.values()) conn.sink.close(code, reason);
     for (const playerId of [...this.clients.keys()]) this.leave(playerId);
   }
 

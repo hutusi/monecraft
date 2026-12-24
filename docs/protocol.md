@@ -163,8 +163,19 @@ web app and the game server together:
 | 4003 | kicked (owner action, or replaced by a reconnect) | no (fatal)      |
 | 4004 | idle timeout                                      | yes (ladder)    |
 | 4005 | server shutting down (redeploy — reconnect after) | yes (ladder)    |
+| 4006 | world fault: save unreadable, or its ticks fail   | no (fatal)      |
 | 4008 | slow client (sustained backpressure)              | no (fatal)      |
+| 1011 | server error (e.g. the database is unreachable)   | yes (ladder)    |
 | 1006 | abnormal close (network drop)                     | yes (ladder)    |
+
+**`4006` world fault.** The room refuses to host this world rather than host the
+wrong one. Two causes, told apart by the close reason: the stored save exists but
+can't be read (booting without it would be a fresh world whose first interval
+persist replaces the real one), or the room threw on 20 ticks in a row and was
+retired. It is fatal on purpose — an automatic rejoin would reload and re-break
+the world in a loop on the thread every room shares. `4006` arrived without a
+protocol bump: a client that predates it treats it as a dropped connection and
+gives up when the ladder runs out.
 
 ## Trust model
 
