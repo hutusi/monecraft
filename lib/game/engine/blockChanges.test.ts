@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { BlockId, VoxelWorld } from "@/lib/world";
+import { BlockId, computeFullLight, VoxelWorld } from "@/lib/world";
 import { createBlockChangeTracker } from "./blockChanges";
 
 describe("edit journal", () => {
@@ -59,5 +59,45 @@ describe("saved changes keep their worldgen baseline", () => {
     const { tracker } = reload([[idx, BlockId.Planks]]);
     tracker.set(1, 2, 3, BlockId.Stone);
     expect(tracker.changes()).toEqual([]);
+  });
+});
+
+// A multiplayer replica bakes its light at boot, on pristine terrain; the
+// server's diff arrives afterwards. Written without relighting, every torch in
+// the world was dark to whoever joined, and every tunnel black at its mouth.
+describe("replaying changes onto a live, lit world relights it", () => {
+  function litWorld() {
+    const world = new VoxelWorld(32, 24, 32, 1);
+    for (let x = 0; x < 32; x += 1) for (let z = 0; z < 32; z += 1) for (let y = 0; y < 16; y += 1) world.set(x, y, z, BlockId.Stone);
+    world.light = computeFullLight(world);
+    return world;
+  }
+
+  test("a torch in a sealed tunnel, and a shaft open to the sky", () => {
+    const world = litWorld();
+    const changes: Array<[number, number]> = [[world.index(10, 5, 10), BlockId.Torch]];
+    for (let x = 11; x < 16; x += 1) changes.push([world.index(x, 5, 10), BlockId.Air]);
+    for (let y = 8; y < 16; y += 1) changes.push([world.index(20, y, 20), BlockId.Air]);
+    createBlockChangeTracker(world).applySavedChanges(changes);
+    expect(world.getBlockLight(11, 5, 10)).toBe(13);
+    expect(world.getSky(20, 8, 20)).toBe(15);
+    expect(world.light).toEqual(computeFullLight(world));
+  });
+
+  test("a diff big enough to rebake instead ends in the same light", () => {
+    const world = litWorld();
+    const changes: Array<[number, number]> = [];
+    for (let x = 4; x < 28; x += 1) for (let z = 4; z < 28; z += 1) for (let y = 4; y < 9; y += 1) changes.push([world.index(x, y, z), BlockId.Air]);
+    changes.push([world.index(16, 4, 16), BlockId.Torch]);
+    createBlockChangeTracker(world).applySavedChanges(changes);
+    expect(world.getBlockLight(16, 5, 16)).toBe(13);
+    expect(world.light).toEqual(computeFullLight(world));
+  });
+
+  test("an unlit world (at boot, or headless) is left for the bake", () => {
+    const world = new VoxelWorld(8, 8, 8, 1);
+    createBlockChangeTracker(world).applySavedChanges([[world.index(1, 1, 1), BlockId.Torch]]);
+    expect(world.get(1, 1, 1)).toBe(BlockId.Torch);
+    expect(world.light).toHaveLength(0);
   });
 });

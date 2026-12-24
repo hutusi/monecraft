@@ -1,4 +1,7 @@
-import { applyEdit, BlockId, VoxelWorld } from "@/lib/world";
+import { applyEdit, BlockId, computeFullLight, VoxelWorld } from "@/lib/world";
+
+/** Past this many changed cells, one full light bake (~0.3 s) beats patching them one at a time. */
+const REBAKE_THRESHOLD = 2000;
 
 /**
  * Tracks player edits to the generated world as deltas against the worldgen
@@ -15,7 +18,11 @@ export type DetailedEdit = { idx: number; block: number; prev: number };
 export type BlockChangeTracker = {
   /** Tracked write: updates the world and the delta set. */
   set(x: number, y: number, z: number, block: BlockId): void;
-  /** Replays saved deltas onto a freshly generated world (boot only). */
+  /**
+   * Replays saved deltas: at boot onto a freshly generated world, BEFORE its
+   * light bake — or, for a multiplayer replica, onto a live and already lit one,
+   * which is then relit to match.
+   */
   applySavedChanges(changes: Array<[number, number]>): void;
   /** Current deltas as [voxelIndex, blockId] pairs, ready to persist. */
   changes(): Array<[number, number]>;
@@ -55,6 +62,7 @@ export function createBlockChangeTracker(world: VoxelWorld): BlockChangeTracker 
 
     applySavedChanges(changes) {
       const layer = world.sizeX * world.sizeZ;
+      const relight: Array<[number, number, number, BlockId]> = [];
       for (const [idx, block] of changes) {
         const y = Math.floor(idx / layer);
         const rem = idx - y * layer;
@@ -65,10 +73,21 @@ export function createBlockChangeTracker(world: VoxelWorld): BlockChangeTracker 
         // can't be told apart from an edit. Without it, set() took the SAVED
         // block for the baseline, so breaking it and placing it back dropped the
         // delta — and the next load brought the terrain back in its place.
-        if (!baselineByIndex.has(idx)) baselineByIndex.set(idx, world.get(x, y, z));
-        world.set(x, y, z, block as BlockId);
+        const current = world.get(x, y, z);
+        if (!baselineByIndex.has(idx)) baselineByIndex.set(idx, current);
         changedBlocks.set(idx, block);
+        if (current === block) continue; // a resync mostly repeats what the replica already has
+        if (world.light.length === 0) world.set(x, y, z, block as BlockId);
+        else relight.push([x, y, z, block as BlockId]);
       }
+      // Patching light needs the world exactly one edit ahead of it, so these
+      // cells are written here, each just before its own patch.
+      const rebake = relight.length > REBAKE_THRESHOLD;
+      for (const [x, y, z, block] of relight) {
+        world.set(x, y, z, block);
+        if (!rebake) applyEdit(world, world.light, x, y, z);
+      }
+      if (rebake) world.light = computeFullLight(world);
     },
 
     changes() {
