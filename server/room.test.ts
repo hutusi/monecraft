@@ -111,7 +111,6 @@ describe("room lifecycle", () => {
     const alice = room.engine.state.players.get("alice")!;
     alice.inventory = [...alice.inventory];
     room.engine.state.blockChanges.set(5, 5, 5, 1);
-    room.engine.state.worldMeshDirty = true;
     (room.engine as unknown as { emit: (e: unknown) => void }).emit({ type: "blockPlaced", blockId: 1, x: 5, y: 5, z: 5 });
     (room as unknown as { tick(dt: number): void }).tick(0.05);
 

@@ -70,7 +70,6 @@ export function toggleLever(state: GameState, emit: EmitGameEvent, x: number, y:
   const next = isRedstoneOn(block) ? redstoneOff(block as BlockId) : redstoneOn(block as BlockId);
   state.blockChanges.set(x, y, z, next);
   state.redstone.cells.add(state.world.index(x, y, z));
-  state.worldMeshDirty = true;
   emit({ type: "leverToggled", on: isRedstoneOn(next) });
   return true;
 }
@@ -85,7 +84,6 @@ export function pressButton(state: GameState, emit: EmitGameEvent, x: number, y:
   const index = state.world.index(x, y, z);
   state.redstone.cells.add(index);
   state.redstone.buttonTimers.set(index, REDSTONE_BUTTON_PRESS_SECONDS);
-  state.worldMeshDirty = true;
   emit({ type: "buttonPressed" });
   return true;
 }
@@ -146,10 +144,8 @@ export function tickRedstone(state: GameState, dt: number, emit: EmitGameEvent):
   const xOf = (index: number) => index % world.sizeX;
   const zOf = (index: number) => Math.floor(index / world.sizeX) % world.sizeZ;
   const yOf = (index: number) => Math.floor(index / sizeXZ);
-  let changed = false;
   const write = (x: number, y: number, z: number, block: BlockId) => {
     state.blockChanges.set(x, y, z, block);
-    changed = true;
   };
 
   // Phase 1 — inputs & self-heal. Deleting while iterating a Set is safe.
@@ -330,6 +326,4 @@ export function tickRedstone(state: GameState, dt: number, emit: EmitGameEvent):
     if (!doorPowered.has(lowerIndex) && isDoorBlock(world.blocks[lowerIndex])) forceDoor(lowerIndex, false); // falling edge
   }
   rs.prevDoorPowered = doorPowered;
-
-  if (changed) state.worldMeshDirty = true;
 }

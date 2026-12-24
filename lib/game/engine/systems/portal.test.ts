@@ -54,8 +54,7 @@ function makeState(world: VoxelWorld, slots: InventorySlot[], playerPos: THREE.V
     world,
     dimension: "overworld",
     blockChanges: createBlockChangeTracker(world),
-    players: new Map([["local", player]]),
-    worldMeshDirty: false
+    players: new Map([["local", player]])
   } as unknown as GameState;
   return { state, player, events };
 }
@@ -232,9 +231,8 @@ describe("clearAttachedPortal", () => {
   test("is a cheap no-op when no portal touches the broken block", () => {
     const world = makeWorld();
     const { state } = makeState(world, [], new THREE.Vector3(8.5, FLOOR_Y + 1, 12.5));
-    state.worldMeshDirty = false;
     clearAttachedPortal(state, 5, FLOOR_Y, 5);
-    expect(state.worldMeshDirty).toBe(false);
+    expect(state.blockChanges.drainEdits()).toEqual([]);
   });
 });
 

@@ -452,7 +452,6 @@ export async function connectNetworkSession(
     // diff it carries is truth, not an echo to suppress).
     ledger.clear();
     state.blockChanges.applySavedChanges(sync.changes);
-    state.worldMeshDirty = true;
     state.dayClock = sync.dayClock;
     serverTickTimeMs = sync.tick * TICK_SECONDS * 1000;
     state.containers.clear();
@@ -637,7 +636,6 @@ export async function connectNetworkSession(
       if (state.world.get(x, y, z) !== block) state.blockChanges.set(x, y, z, block as never); // relights locally too
     }
     state.blockChanges.drainEditsDetailed(); // server writes must never register as predictions
-    if (blocks.length > 0) state.worldMeshDirty = true;
   };
 
   // ── inbound frame processing (latency-shifted) ──────────────────────────────
@@ -985,7 +983,6 @@ export async function connectNetworkSession(
             state.blockChanges.set(x, y, z, edit.prev as never);
           }
           state.blockChanges.drainEditsDetailed();
-          state.worldMeshDirty = true;
         }
       }
       // Expired predictions: the server neither confirmed nor overrode in
@@ -999,7 +996,6 @@ export async function connectNetworkSession(
         }
         if (prediction.refund) refundToInventory(prediction.refund);
         state.blockChanges.drainEditsDetailed(); // reverts aren't predictions either
-        state.worldMeshDirty = true;
       }
       const open = socketOpen;
       // Pose stream at tick rate — but NOT while a travel swap awaits its

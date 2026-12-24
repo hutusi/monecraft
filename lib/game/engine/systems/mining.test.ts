@@ -67,8 +67,7 @@ describe("placeSelectedBlock — partial blocks", () => {
       containers: new Map(),
       redstone: createRedstoneState(),
       players: new Map([["local", player]]),
-      player,
-      worldMeshDirty: false
+      player
     } as unknown as GameState;
     return { state, player, events };
   }

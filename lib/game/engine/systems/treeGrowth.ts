@@ -27,5 +27,4 @@ export function growTreeAt(state: GameState, x: number, topY: number, z: number,
       }
     }
   }
-  state.worldMeshDirty = true;
 }

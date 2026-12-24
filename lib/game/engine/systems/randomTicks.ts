@@ -27,7 +27,6 @@ function growCrop(state: GameState, x: number, y: number, z: number, rng: () => 
   if (rng() >= CROP_GROWTH_CHANCE) return;
   const next = (state.world.get(x, y, z) + 1) as BlockId;
   state.blockChanges.set(x, y, z, next);
-  state.worldMeshDirty = true;
 }
 
 /** A sapling sitting on soil matures into a tree. Off-soil saplings never grow. */
@@ -52,7 +51,6 @@ function spreadGrass(state: GameState, x: number, y: number, z: number, rng: () 
     const ny = world.highestSolidY(x + dx, z + dz);
     if (world.get(x + dx, ny, z + dz) === BlockId.Grass) {
       state.blockChanges.set(x, y, z, BlockId.Grass);
-      state.worldMeshDirty = true;
       return;
     }
   }
@@ -78,7 +76,6 @@ function growKelp(state: GameState, x: number, y: number, z: number, rng: () => 
     if (world.get(x, y + dy, z) !== BlockId.Water) return;
   }
   state.blockChanges.set(x, y + 1, z, BlockId.Kelp);
-  state.worldMeshDirty = true;
 }
 
 const RANDOM_TICK_HANDLERS: Partial<Record<BlockId, RandomTickHandler>> = {

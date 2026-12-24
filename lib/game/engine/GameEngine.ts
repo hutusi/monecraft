@@ -450,7 +450,6 @@ export class GameEngine {
       weather: { kind: "clear", intensity: 0 },
       sleepTimer: 0,
       timers: createWorldTimers(),
-      worldMeshDirty: true,
       victory: false,
       raid: null,
       redstone: createRedstoneState()
@@ -1368,9 +1367,7 @@ export class GameEngine {
    * and latches their dwell.
    */
   ensureArrival(anchor: { x: number; y: number; z: number }): { x: number; y: number; z: number } {
-    const pos = ensureArrivalPortal(this.state.world, this.state.blockChanges, this.surfaceYAt, anchor);
-    this.state.worldMeshDirty = true;
-    return pos;
+    return ensureArrivalPortal(this.state.world, this.state.blockChanges, this.surfaceYAt, anchor);
   }
 
   /**
@@ -1790,7 +1787,6 @@ export class GameEngine {
     player.position.set(safe.x, safe.y, safe.z);
     player.velocity.set(0, 0, 0);
     player.onGround = false;
-    state.worldMeshDirty = true;
   }
 
   private respawn(player: PlayerState): void {
@@ -1813,7 +1809,6 @@ export class GameEngine {
     resetMining(player);
     state.thrownSpears = [];
     player.fishing = null;
-    state.worldMeshDirty = true;
     this.events.push({ type: "respawned" });
   }
 

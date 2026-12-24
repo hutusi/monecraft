@@ -203,7 +203,6 @@ export class GameRenderer {
     this.camera.updateMatrixWorld();
     if (!state.paused) this.precip?.sync(state, dtMs, this.camera.position);
     this.chunkMeshes.sync(state.world, state.player.position.x, state.player.position.z);
-    state.worldMeshDirty = false;
     this.heldItem.update(state.inventory[state.selectedSlot], {
       timeMs,
       miningActive: state.mining.targetKey !== "",

@@ -416,8 +416,6 @@ export type GameState = {
   spawnPoint: { x: number; y: number; z: number; dimension?: DimensionId } | null;
   mining: MiningState;
   timers: GameTimers;
-  /** Set when world geometry changed; the renderer rebuilds the mesh and clears it. */
-  worldMeshDirty: boolean;
   /** True once the boss has been defeated — drives the one-shot victory screen (session-only). */
   victory: boolean;
   /** The active village raid, or null. Session-only (a reload cancels it). */

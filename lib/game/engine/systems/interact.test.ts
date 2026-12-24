@@ -172,8 +172,7 @@ describe("tryUseHeldItem — buckets", () => {
     const state = {
       world,
       blockChanges: createBlockChangeTracker(world),
-      players: new Map([["local", player]]),
-      worldMeshDirty: false
+      players: new Map([["local", player]])
     } as unknown as GameState;
     return { state, player, events };
   }
@@ -190,7 +189,6 @@ describe("tryUseHeldItem — buckets", () => {
     expect(state.world.get(CELL.x, CELL.y, CELL.z)).toBe(BlockId.Air);
     expect(player.inventory[player.selectedSlot]?.id).toBe("water_bucket");
     expect(events).toContainEqual({ type: "bucketFilled", fluid: "water" });
-    expect(state.worldMeshDirty).toBe(true);
   });
 
   test("an empty bucket scoops lava (a solid block) via the normal raycast", () => {
@@ -280,8 +278,7 @@ describe("tryUseHeldItem — quenching lava", () => {
     const state = {
       world,
       blockChanges: createBlockChangeTracker(world),
-      players: new Map([["local", player]]),
-      worldMeshDirty: false
+      players: new Map([["local", player]])
     } as unknown as GameState;
     // Lava arrives via the tracker so its emission is lit (the applyEdit path),
     // letting the quench assert the light actually goes out.

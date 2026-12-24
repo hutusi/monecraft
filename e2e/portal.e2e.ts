@@ -30,7 +30,6 @@ test("standing in a portal swaps the world into the nether and back out", async 
     for (let i = 0; i < 2; i += 1) {
       for (let j = 0; j < 3; j += 1) bc.set(px + i, py + j, pz, 91);
     }
-    s.worldMeshDirty = true;
     s.player.position.set(px + 0.5, py, pz + 0.5);
     s.player.velocity.set(0, 0, 0);
   });
