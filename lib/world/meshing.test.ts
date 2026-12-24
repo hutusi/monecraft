@@ -2,10 +2,10 @@ import { describe, expect, test } from "bun:test";
 import * as THREE from "three";
 import { BlockId, VoxelWorld, buildGeometryRegion } from "@/lib/world";
 
-/** Vertex count of a region mesh (positions are xyz triplets; 6 verts per face). */
+/** Triangle corners of a region mesh (6 per face: two triangles). */
 function vertexCount(world: VoxelWorld): number {
   const geometry = buildGeometryRegion(world, 0, world.sizeX - 1, 0, world.sizeZ - 1);
-  const count = geometry.getAttribute("position").count;
+  const count = geometry.index!.count;
   geometry.dispose();
   return count;
 }
@@ -46,7 +46,7 @@ describe("partial-block meshing (slabs & stairs)", () => {
 
 describe("rail top-face UV orientation", () => {
   /**
-   * The (u, v) sequence of the rail's TOP face at cell (4, 4, 4): six verts
+   * The (u, v) sequence of the rail's TOP face at cell (4, 4, 4): four verts
    * with normal (0, 1, 0) at the rail's height (y = 4 + 0.09).
    */
   function topFaceUVs(world: VoxelWorld): string {
@@ -80,9 +80,7 @@ describe("rail top-face UV orientation", () => {
     expect(xUVs.length).toBeGreaterThan(0);
     expect(zUVs.length).toBe(xUVs.length);
     expect(zUVs).not.toBe(xUVs);
-    // And the rotation reuses the same tile: the DISTINCT UV corners match
-    // (the triangle expansion duplicates different shared corners, so only
-    // the deduplicated sets are comparable).
+    // And the rotation reuses the same tile: the set of UV corners matches.
     const uvSet = (s: string) => [...new Set(s.split(" ").map((entry) => entry.split(":")[1]))].sort().join(" ");
     expect(uvSet(zUVs)).toBe(uvSet(xUVs));
   });
