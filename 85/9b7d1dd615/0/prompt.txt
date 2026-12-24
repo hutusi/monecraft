@@ -1,7 +1,0 @@
-<task-notification>
-<task-id>bsmrzj0fu</task-id>
-<tool-use-id>toolu_012WU6EMEYLHRkkgbgZkYyoL</tool-use-id>
-<output-file>/private/tmp/claude-501/-Users-hutusi-workspace-ai-david-monecraft/558c93f1-d5ef-4cf9-b587-b400423ca14c/tasks/bsmrzj0fu.output</output-file>
-<status>failed</status>
-<summary>Background command "Rerun both two-player browser specs back to back on the group 2 copy" failed with exit code 1</summary>
-</task-notification>
