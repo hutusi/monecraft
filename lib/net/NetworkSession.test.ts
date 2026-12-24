@@ -397,6 +397,21 @@ describe("connectNetworkSession", () => {
     session.dispose();
   }, 10000);
 
+  test("a block removed while disconnected is gone after the reconnect", async () => {
+    const { make, instances } = socketFactory();
+    const reconnect = async (): Promise<JoinGrant | null> => ({ url: "ws://game", ticket: "ticket-2" });
+    const session = await connectNetworkSession("ws://game", "ticket-1", {}, { makeSocket: make, reconnect, worldSize: SMALL });
+    const { world } = session.engine.state;
+    await pushWorldSync(instances[0], worldSync(WELCOME.players, { changes: [[world.index(8, 50, 8), BlockId.Torch]] }));
+    expect(world.get(8, 50, 8)).toBe(BlockId.Torch);
+
+    instances[0].emitClose(1006);
+    await new Promise((resolve) => setTimeout(resolve, 1100));
+    await pushWorldSync(instances[1], worldSync(WELCOME.players)); // someone took it down meanwhile
+    expect(world.get(8, 50, 8)).toBe(BlockId.Air);
+    session.dispose();
+  }, 10000);
+
   // Browsers fire error THEN close for an abnormal drop. Both used to call the
   // close handler, so a single failure burned two rungs of the ladder, minted
   // two tickets, and raced two handshakes.

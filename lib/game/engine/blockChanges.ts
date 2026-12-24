@@ -19,9 +19,12 @@ export type BlockChangeTracker = {
   /** Tracked write: updates the world and the delta set. */
   set(x: number, y: number, z: number, block: BlockId): void;
   /**
-   * Replays saved deltas: at boot onto a freshly generated world, BEFORE its
-   * light bake — or, for a multiplayer replica, onto a live and already lit one,
-   * which is then relit to match.
+   * Makes the world the generated one plus exactly these deltas: at boot onto a
+   * freshly generated world, BEFORE its light bake — or, for a multiplayer
+   * replica, onto a live and already lit one, which is then relit to match.
+   * There the deltas REPLACE the ones it holds: a block someone put back while
+   * this player was away is told only by its absence. That relies on the server
+   * sending a snapshot before any edit made after it (gzipWorldSync).
    */
   applySavedChanges(changes: Array<[number, number]>): void;
   /** Current deltas as [voxelIndex, blockId] pairs, ready to persist. */
@@ -64,24 +67,30 @@ export function createBlockChangeTracker(world: VoxelWorld): BlockChangeTracker 
     applySavedChanges(changes) {
       const layer = world.sizeX * world.sizeZ;
       const relight: Array<[number, number, number, BlockId]> = [];
-      for (const [idx, block] of changes) {
+      const replay = (idx: number, block: number, isChange: boolean) => {
         const y = Math.floor(idx / layer);
         const rem = idx - y * layer;
         const z = Math.floor(rem / world.sizeX);
         const x = rem - z * world.sizeX;
-        if (!world.inBounds(x, y, z)) continue;
+        if (!world.inBounds(x, y, z)) return;
         // The world still holds the generated block here; once overwritten it
         // can't be told apart from an edit. Without it, set() took the SAVED
         // block for the baseline, so breaking it and placing it back dropped the
         // delta — and the next load brought the terrain back in its place.
         const current = world.get(x, y, z);
         if (!baselineByIndex.has(idx)) baselineByIndex.set(idx, current);
-        changedBlocks.set(idx, block);
-        if (current === block) continue; // a resync mostly repeats what the replica already has
+        if (isChange) changedBlocks.set(idx, block);
+        else changedBlocks.delete(idx);
+        if (current === block) return; // a resync mostly repeats what the replica already has
         world.chunks.touch(x, z);
         if (world.light.length === 0) world.set(x, y, z, block as BlockId);
         else relight.push([x, y, z, block as BlockId]);
+      };
+      const incoming = new Map(changes);
+      for (const idx of [...changedBlocks.keys()]) {
+        if (!incoming.has(idx)) replay(idx, baselineByIndex.get(idx) ?? BlockId.Air, false);
       }
+      for (const [idx, block] of incoming) replay(idx, block, true);
       // Patching light needs the world exactly one edit ahead of it, so these
       // cells are written here, each just before its own patch.
       const rebake = relight.length > REBAKE_THRESHOLD;

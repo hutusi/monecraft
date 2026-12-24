@@ -101,3 +101,56 @@ describe("replaying changes onto a live, lit world relights it", () => {
     expect(world.light).toHaveLength(0);
   });
 });
+
+// A reconnecting replica keeps its world, and the diff it receives is the whole
+// truth: what others put back meanwhile is only told by its absence.
+describe("replaying changes replaces the ones already there", () => {
+  function litFloor() {
+    const world = new VoxelWorld(32, 24, 32, 1);
+    for (let x = 0; x < 32; x += 1) for (let z = 0; z < 32; z += 1) for (let y = 0; y < 8; y += 1) world.set(x, y, z, BlockId.Stone);
+    world.light = computeFullLight(world);
+    return world;
+  }
+
+  test("a change missing from the new set goes back to the generated block, light included", () => {
+    const world = litFloor();
+    const pristine = { blocks: world.blocks.slice(), light: world.light.slice() };
+    const tracker = createBlockChangeTracker(world);
+    const torch = world.index(10, 8, 10);
+    const hole = world.index(20, 7, 20);
+    tracker.applySavedChanges([
+      [torch, BlockId.Torch],
+      [hole, BlockId.Air]
+    ]);
+    tracker.set(5, 8, 5, BlockId.Planks); // changed live, not by a replay
+    expect(world.light).not.toEqual(pristine.light);
+
+    const drawn = world.chunks.at(1, 1); // the hole's chunk
+    tracker.applySavedChanges([]);
+    expect(world.blocks).toEqual(pristine.blocks);
+    expect(world.light).toEqual(pristine.light);
+    expect(tracker.changes()).toEqual([]);
+    expect(world.chunks.at(1, 1)).toBeGreaterThan(drawn); // and the renderer hears about it
+  });
+
+  test("changes in both sets are kept, whichever block they now hold", () => {
+    const world = litFloor();
+    const tracker = createBlockChangeTracker(world);
+    const [kept, swapped] = [world.index(1, 8, 1), world.index(2, 8, 1)];
+    tracker.applySavedChanges([
+      [kept, BlockId.Planks],
+      [swapped, BlockId.Planks]
+    ]);
+    tracker.applySavedChanges([
+      [kept, BlockId.Planks],
+      [swapped, BlockId.Torch]
+    ]);
+    expect(new Map(tracker.changes())).toEqual(
+      new Map([
+        [kept, BlockId.Planks],
+        [swapped, BlockId.Torch]
+      ])
+    );
+    expect(world.light).toEqual(computeFullLight(world));
+  });
+});

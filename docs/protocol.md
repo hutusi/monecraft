@@ -37,7 +37,12 @@ envelope, so no protocol bump):
 
 A client regenerates the world from `welcome.seed` (bit-identical since
 worldgen v11 — see [testing.md](testing.md)) and applies `worldSync.changes`;
-the join payload is KBs, not the 37 MB voxel field.
+the join payload is KBs, not the 37 MB voxel field. The diff is complete, so it
+**replaces** the replica's: on a reconnect or `resync`, a changed cell it doesn't
+mention goes back to the generated block, which is how a block removed meanwhile
+disappears. This depends on order: the server must send a snapshot before any
+`tick` with later edits, so nothing between composing and sending it may yield to
+the event loop.
 
 ## Steady state
 

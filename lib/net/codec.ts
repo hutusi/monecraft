@@ -50,7 +50,12 @@ export function decodeServerFrame(data: unknown): ServerMessage | null {
 type BunGlobal = { gzipSync(data: Uint8Array): Uint8Array; gunzipSync(data: Uint8Array): Uint8Array };
 const bunZlib = (): BunGlobal | null => (typeof Bun !== "undefined" ? (Bun as unknown as BunGlobal) : null);
 
-/** Gzips the world-sync payload into the one binary frame of the protocol. */
+/**
+ * Gzips the world-sync payload into the one binary frame of the protocol. On the
+ * server this must not yield to the event loop between snapshot and send (Bun's
+ * gzipSync doesn't): a tick slipping in between would reach the client first,
+ * and its edits, missing from the older snapshot, would be undone by it.
+ */
 export async function gzipWorldSync(sync: WorldSync): Promise<Uint8Array> {
   const json = new TextEncoder().encode(JSON.stringify(sync));
   const bun = bunZlib();
