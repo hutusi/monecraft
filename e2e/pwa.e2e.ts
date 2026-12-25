@@ -33,6 +33,8 @@ test("serves the manifest, icons, and an uncacheable service worker", async ({ r
   expect(sw.headers()["cache-control"]).toContain("no-cache");
 });
 
+type HandOver = Window & { __handedOver?: string[] };
+
 test("plays single-player fully offline after one online visit", async ({ page, context }) => {
   // Seed a known profile + world (same shape as the gamePage fixture).
   await page.addInitScript((worldgenVersion) => {
@@ -51,29 +53,31 @@ test("plays single-player fully offline after one online visit", async ({ page, 
         })
       );
     }
+    // Overhear the page telling the service worker what to keep.
+    const post = ServiceWorker.prototype.postMessage as (message: unknown) => void;
+    ServiceWorker.prototype.postMessage = function (this: ServiceWorker, message: { type: string; urls: string[] }) {
+      if (message.type === "keep-assets") (window as HandOver).__handedOver = message.urls;
+      post.call(this, message);
+    };
   }, WORLDGEN_VERSION);
 
-  // One online visit, no reload: wait until everything the page downloaded —
-  // the menu, then the game it fetches in the background — is in the cache.
+  // One online visit, no reload: wait until the menu and the game, which the
+  // page fetches in the background, are in the cache. The page hands its list
+  // over once all of the game is here; whatever has arrived before that can be
+  // cached to the last file and still be only half of it.
   await page.goto("/");
-  await page.waitForFunction(
-    async () => {
+  // (expect.poll, because waitForFunction takes an async predicate's promise for
+  // a yes and doesn't wait at all.)
+  const everythingKept = () =>
+    page.evaluate(async () => {
+      const handedOver = (window as HandOver).__handedOver;
       const shell = (await caches.keys()).find((name) => name.startsWith("monecraft-shell-"));
-      if (!shell || !(await (await caches.open(shell)).match("/"))) return false;
-      const inHtml = new Set([...document.querySelectorAll<HTMLScriptElement>("script[src]")].map((script) => script.src));
-      const scripts = performance
-        .getEntriesByType("resource")
-        .map((entry) => entry.name)
-        .filter((url) => url.includes("/_next/static/") && url.endsWith(".js"));
-      const menuHtml = await (await fetch("/")).text();
-      const beyondMenu = scripts.filter((url) => !menuHtml.includes(new URL(url).pathname));
-      if (beyondMenu.length === 0) return false; // the game isn't here yet
-      const kept = await Promise.all([...inHtml, ...scripts].filter((url) => url.includes("/_next/static/")).map((url) => caches.match(url)));
+      if (!handedOver || !shell || !(await (await caches.open(shell)).match("/"))) return false;
+      const inHtml = [...document.querySelectorAll<HTMLScriptElement>("script[src]")].map((script) => script.src);
+      const kept = await Promise.all([...inHtml.filter((url) => url.includes("/_next/static/")), ...handedOver].map((url) => caches.match(url)));
       return kept.every(Boolean);
-    },
-    undefined,
-    { timeout: 30000, polling: 500 }
-  );
+    });
+  await expect.poll(everythingKept, { timeout: 30000 }).toBe(true);
   await page.waitForFunction(() => navigator.serviceWorker.controller !== null, undefined, { timeout: 30000 });
   const cachedAssets = () =>
     page.evaluate(async () => {

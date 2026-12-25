@@ -120,5 +120,6 @@ The **0.7.0 dungeon worldgen** was an earlier re-baseline: the four worldgen dig
 
 - Pure logic (inventory, spawn rules, a new system): unit-test the module directly.
 - Gameplay behavior: boot a small engine — `new GameEngine({ seed, rng, worldSize: { x: 64, y: 150, z: 64 } })` — and step it with synthetic `FrameInput`. Inject a seeded `rng` (see `mulberry32` in the engine tests) for determinism.
+- Browser tests: never pass an `async` predicate to Playwright's `waitForFunction`. It takes the returned promise for a yes and doesn't wait at all, so the test passes only as long as the machine is quick. Use `expect.poll(() => page.evaluate(async …))`.
 - The world boots at dawn with hostiles nearby; use the `calmDaytime` pattern from the engine tests when testing unrelated mechanics.
 - A ray origin exactly on a voxel boundary no longer drifts onto an axis the ray doesn't travel (that DDA degeneracy — the reason a never-moved online joiner couldn't mine — is fixed and pinned in `queries.test.ts`). What remains is honest geometry: a ray that genuinely tilts toward a boundary it starts on enters the neighbor column immediately — so when a test means "this specific block", aim at the block's **center** from the actual position (the `forceDigStraightDown`/`topAims` pattern), never a fixed pitch.
