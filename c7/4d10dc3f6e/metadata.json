@@ -13,14 +13,14 @@
       "metadata": "/c7/4d10dc3f6e/0/metadata.json",
       "transcript": "/c7/4d10dc3f6e/0/full.jsonl",
       "content_hash": "/c7/4d10dc3f6e/0/content_hash.txt",
-      "prompt": "/c7/4d10dc3f6e/0/prompt.txt"
+      "prompt": ""
     }
   ],
   "token_usage": {
-    "input_tokens": 116,
-    "cache_creation_tokens": 243949,
-    "cache_read_tokens": 12316823,
-    "output_tokens": 75806,
-    "api_call_count": 51
+    "input_tokens": 2,
+    "cache_creation_tokens": 11700,
+    "cache_read_tokens": 214310,
+    "output_tokens": 559,
+    "api_call_count": 1
   }
 }
