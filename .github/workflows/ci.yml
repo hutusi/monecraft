@@ -35,7 +35,9 @@ jobs:
     # full verify job, and renderer/input/shell work runs e2e locally per
     # AGENTS.md before landing.
     if: github.event_name == 'push'
-    runs-on: ubuntu-latest
+    # Pinned: `ubuntu-latest` is now 26.04, which Playwright 1.60 can't install
+    # a browser on. Move it forward together with a Playwright upgrade.
+    runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
       - uses: oven-sh/setup-bun@v2
