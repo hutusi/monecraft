@@ -19,24 +19,13 @@ import { FACTION_BY_KIND, MOB_TEMPLATES, mobHalfHeight } from "@/lib/game/mobs";
 import type { DimensionId, MobKind, VehicleKind } from "@/lib/game/types";
 import { createClockSync } from "./clock";
 import { createPredictionLedger, type PredictionRefund } from "./prediction";
-import { decodeServerFrame, encodeClientMessage, gunzipWorldSync, qAng, qPos } from "./codec";
+import { encodeClientMessage, qAng, qPos } from "./codec";
 import { createDelayController, createPoseBuffer, type PoseBuffer } from "./interpolation";
+import { createConnection, type JoinGrant, type NetStatus } from "./connection";
+import { createLatencySim } from "./latencySim";
 import { applySelfDelta } from "./selfDelta";
-import {
-  CLOSE_BAD_TICKET,
-  CLOSE_KICKED,
-  CLOSE_PROTOCOL_MISMATCH,
-  CLOSE_ROOM_FULL,
-  CLOSE_SLOW_CLIENT,
-  CLOSE_WORLD_FAULT,
-  PROTOCOL_VERSION,
-  RECONNECT_DELAYS_MS,
-  type MobPose,
-  type ProjectilePose,
-  type VehiclePose,
-  type WelcomeMessage,
-  type WorldSync
-} from "./protocol";
+import { createTrafficMeter } from "./trafficMeter";
+import { type MobPose, type ProjectilePose, type ServerMessage, type VehiclePose, type WelcomeMessage, type WorldSync } from "./protocol";
 
 /**
  * The client end of a multiplayer world: owns the WebSocket and a REPLICA
@@ -55,10 +44,7 @@ import {
  * dead world.
  */
 
-export type NetStatus = "connecting" | "syncing" | "online" | "reconnecting" | "closed";
-
-/** A fresh place to connect: the reconnect ladder calls this to re-mint a ticket. */
-export type JoinGrant = { url: string; ticket: string };
+export type { JoinGrant, NetStatus } from "./connection";
 
 export type NetworkSessionCallbacks = {
   onStatus?(status: NetStatus, detail?: string): void;
@@ -84,31 +70,8 @@ export type NetworkSessionOptions = {
   worldSize?: { x: number; y: number; z: number };
 };
 
-/** Closes we don't retry: the door said no, or we'd just be kicked again. */
-const FATAL_CLOSES = new Set<number>([CLOSE_BAD_TICKET, CLOSE_PROTOCOL_MISMATCH, CLOSE_ROOM_FULL, CLOSE_KICKED, CLOSE_WORLD_FAULT, CLOSE_SLOW_CLIENT]);
-
-/**
- * The refusals that end a reconnect. Fewer than FATAL_CLOSES, because the ladder
- * exists for a server on its way out or back: one that is draining for a deploy
- * answers "no room available" to everyone, and the next rung reaches its
- * replacement. A bad ticket is retried too, since every rung mints a new one.
- */
-const FATAL_REFUSALS = new Set<number>([CLOSE_PROTOCOL_MISMATCH, CLOSE_KICKED, CLOSE_WORLD_FAULT]);
-
-/** The server closed the socket instead of welcoming it. */
-class RefusedError extends Error {
-  constructor(
-    readonly code: number,
-    readonly reason: string
-  ) {
-    super(`refused: ${code} ${reason}`);
-  }
-}
-
 /** Commands that never leave the client: pure presentation on the replica. */
 const LOCAL_COMMANDS = new Set<Command["type"]>(["toggleInventory", "toggleAdvancements", "toggleDebug", "toggleCameraView", "pause", "resume"]);
-
-const HANDSHAKE_TIMEOUT_MS = 15000;
 
 /** Ping cadence — 1 Hz keeps the clock's min-RTT window (~16 samples) fresh at ~40 B/s. */
 const PING_INTERVAL_MS = 1000;
@@ -174,22 +137,15 @@ export async function connectNetworkSession(
   callbacks: NetworkSessionCallbacks = {},
   options: NetworkSessionOptions = {}
 ): Promise<NetworkSession> {
-  const makeSocket = options.makeSocket ?? ((u: string) => new WebSocket(u));
   const envLatency = Number.parseInt(process.env.NEXT_PUBLIC_NET_SIM_LATENCY_MS ?? "", 10);
   const envJitter = Number.parseInt(process.env.NEXT_PUBLIC_NET_SIM_JITTER_MS ?? "", 10);
-  let simulatedLatencyMs = options.simulatedLatencyMs ?? (Number.isFinite(envLatency) ? envLatency : 0);
-  let simulatedJitterMs = Number.isFinite(envJitter) ? Math.max(0, envJitter) : 0;
+  const latency = createLatencySim({
+    latencyMs: options.simulatedLatencyMs ?? (Number.isFinite(envLatency) ? envLatency : 0),
+    jitterMs: Number.isFinite(envJitter) ? Math.max(0, envJitter) : 0
+  });
+  const traffic = createTrafficMeter();
 
   let status: NetStatus = "connecting";
-  let disposed = false;
-  let ws: WebSocket | null = null;
-  // Each socket handshake claims the next generation, and its steady-state close
-  // handler carries that number. A close is honored only for the live
-  // generation — so a superseded socket's late close (the server kicks the old
-  // connection when a reconnect's join lands) can't tear down its successor, and
-  // acting on a close bumps the counter so the SAME socket's error+close pair —
-  // browsers fire both on an abnormal drop — schedules exactly one reconnect.
-  let generation = 0;
   const chatListeners = new Set<(entry: { from: string; name: string; text: string }) => void>();
   const statusListeners = new Set<(status: NetStatus) => void>();
   const rosterListeners = new Set<() => void>();
@@ -211,117 +167,30 @@ export async function connectNetworkSession(
   const names = new Map<string, string>();
   let serverTickTimeMs = 0;
 
-  // Client-side traffic counters for the F3 overlay (2 s rolling window).
-  // Inbound counts post-decompression frame sizes — an approximation when
-  // permessage-deflate is negotiated, but the right number for "what does the
-  // client have to process".
-  const traffic = { inBytes: 0, outBytes: 0, windowStartMs: 0, inKBps: 0, outKBps: 0 };
-  const rollTrafficWindow = (nowMs: number) => {
-    if (traffic.windowStartMs === 0) traffic.windowStartMs = nowMs;
-    const elapsed = nowMs - traffic.windowStartMs;
-    if (elapsed < 2000) return;
-    traffic.inKBps = traffic.inBytes / 1024 / (elapsed / 1000);
-    traffic.outKBps = traffic.outBytes / 1024 / (elapsed / 1000);
-    traffic.inBytes = 0;
-    traffic.outBytes = 0;
-    traffic.windowStartMs = nowMs;
-  };
-
-  // Latency simulation wraps both directions symmetrically so `ms` reads as a
-  // one-way delay (round-trip ≈ 2×ms), matching how a player would set it.
-  // Jitter randomizes each message's delay (Math.random is fine here: net
-  // tooling, never seed-determined bytes) but delivery stays FIFO — TCP never
-  // reorders, and the seq/journal handling downstream assumes order. Each
-  // direction drains through a queued delay line: a monotonic delivery cursor
-  // makes deadlines non-decreasing, and ONE timer chain delivers in queue
-  // order. A setTimeout per message would leave ordering to the timer heap's
-  // tie-breaking, which is not stable for equal deadlines — and the cursor
-  // clamps bursts to exactly-equal deadlines, so ties are the common case.
-  // (This orders when frames START processing; the inbound queue at
-  // onServerFrame is what keeps their async COMPLETION in the same order.)
-  const simDelayMs = () => Math.max(0, simulatedLatencyMs + (simulatedJitterMs > 0 ? (Math.random() * 2 - 1) * simulatedJitterMs : 0));
-  const delayLine = () => {
-    const queue: Array<{ deliverAt: number; fire: () => void }> = [];
-    let cursor = 0;
-    let timer: ReturnType<typeof setTimeout> | null = null;
-    const drain = () => {
-      timer = null;
-      const now = performance.now();
-      while (queue.length > 0 && queue[0].deliverAt <= now) queue.shift()!.fire();
-      if (queue.length > 0) timer = setTimeout(drain, Math.max(0, queue[0].deliverAt - now));
-    };
-    return {
-      push(fire: () => void) {
-        const now = performance.now();
-        const deliverAt = Math.max(now + simDelayMs(), cursor);
-        cursor = deliverAt;
-        queue.push({ deliverAt, fire });
-        if (timer === null) timer = setTimeout(drain, deliverAt - now);
-      },
-      clear() {
-        if (timer !== null) clearTimeout(timer);
-        timer = null;
-        queue.length = 0;
+  const connection = createConnection(
+    {
+      makeSocket: options.makeSocket ?? ((u) => new WebSocket(u)),
+      ...(options.reconnect ? { reconnect: options.reconnect } : {}),
+      onStatus: setStatus,
+      onMessage,
+      onResumed(resumed) {
+        // Same room, same id: keep the replica; the world-sync that follows
+        // re-seeds it. Just refresh the roster and the server-time anchor.
+        // EXCEPT when the server has us in another dimension (a drop raced a
+        // travel, or we were moved while away) — then rebuild for it first so
+        // the incoming sync lands in the right world.
+        if (resumed.dimension !== state.dimension) {
+          adoptDimension(resumed.dimension, resumed.tick, resumed.dayClock);
+        } else {
+          serverTickTimeMs = resumed.tick * TICK_SECONDS * 1000;
+        }
+        applyRoster(resumed.players);
       }
-    };
-  };
-  const sendLine = delayLine();
-  const recvLine = delayLine();
-
-  const delayedSend = (data: string) => {
-    const socket = ws;
-    if (!socket || socket.readyState !== WebSocket.OPEN) return;
-    traffic.outBytes += data.length;
-    if (simulatedLatencyMs > 0 || simulatedJitterMs > 0) {
-      sendLine.push(() => {
-        try {
-          if (socket.readyState === WebSocket.OPEN) socket.send(data);
-        } catch {
-          /* socket closed under us */
-        }
-      });
-      return;
-    }
-    socket.send(data);
-  };
-
-  // ── handshake: open a socket, send hello, await welcome ─────────────────────
-  const handshake = (currentTicket: string, serverUrl: string): Promise<WelcomeMessage> =>
-    new Promise<WelcomeMessage>((resolve, reject) => {
-      const socket = makeSocket(`${serverUrl.replace(/\/$/, "")}/ws`);
-      socket.binaryType = "arraybuffer";
-      ws = socket;
-      const gen = (generation += 1); // this socket's identity for the steady-state close guard
-      const timer = setTimeout(() => {
-        reject(new Error("join timed out"));
-        try {
-          socket.close();
-        } catch {
-          /* already closing */
-        }
-      }, HANDSHAKE_TIMEOUT_MS);
-      socket.onopen = () => socket.send(encodeClientMessage({ t: "hello", ticket: currentTicket, protocol: PROTOCOL_VERSION }));
-      socket.onerror = () => reject(new Error("connection failed"));
-      socket.onclose = (event) => reject(new RefusedError(event.code, event.reason));
-      socket.onmessage = (event) => {
-        const message = decodeServerFrame(event.data);
-        if (message?.t === "welcome") {
-          clearTimeout(timer);
-          // Hand the socket over to the steady-state handlers, tagged with this
-          // socket's generation so a superseded socket's close is ignored.
-          socket.onmessage = (frame) => onServerFrame(gen, frame.data);
-          socket.onclose = (frame) => onSocketClosed(gen, frame.code, frame.reason);
-          // `error` is ALWAYS followed by `close` (WebSocket spec), so let close
-          // carry the real code. Handling error here too would consume the
-          // generation with 1006, masking a fatal close code that follows (e.g. a
-          // 4003 kick) — the session would then reconnect instead of closing.
-          socket.onerror = () => {};
-          resolve(message);
-        }
-      };
-    });
-
-  const welcome = await handshake(ticket, url);
+    },
+    latency,
+    traffic
+  );
+  const welcome = await connection.open(url, ticket);
   setStatus("syncing");
 
   const playerId = welcome.playerId;
@@ -344,7 +213,7 @@ export async function connectNetworkSession(
     // cmd travels REGARDLESS — the server stays authoritative either way —
     // but never predict what can't currently be sent (a phantom un-sent edit
     // would only ever revert).
-    if (command.type === "placeBlock" && status === "online" && ws?.readyState === WebSocket.OPEN) {
+    if (command.type === "placeBlock" && status === "online" && connection.isOpen()) {
       const predicted = engine.predictPlaceBlock();
       if (predicted) ledger.add("place", predicted.edits, predicted.refund, performance.now(), clock.rttMs());
     }
@@ -625,79 +494,17 @@ export async function connectNetworkSession(
     state.blockChanges.drainEditsDetailed(); // server writes must never register as predictions
   };
 
-  // ── inbound frame processing (latency-shifted) ──────────────────────────────
-  //
-  // Frames must APPLY in arrival order, not just start in it. Only the binary
-  // worldSync is async (it awaits gunzip, which in a browser spans several
-  // macrotasks); the text path is fully synchronous. So the one reordering risk
-  // is a later text `tick` finishing while an earlier worldSync is still
-  // inflating and then being clobbered when the worldSync lands. (Bun's
-  // synchronous gunzip masks it, so it never showed in tests.)
-  //
-  // Fix without making the common case async: a text frame applies synchronously
-  // UNLESS a binary frame is in flight, in which case it (and anything after it)
-  // waits in `queued` until the gunzip settles, then replays in order. Keeping
-  // text synchronous when nothing is pending matters — it is the overwhelmingly
-  // common frame, and everything downstream reads engine state right after.
-  //
-  // Each frame carries the generation of the socket it arrived on. A frame from a
-  // superseded socket (a reconnect happened) or one arriving after dispose is
-  // dropped — otherwise an old socket's binary frame could finish its gunzip
-  // after the reconnect and apply a stale worldSync, or flip a disposed session
-  // back to "online". `disposed`/`generation` are re-checked AFTER the gunzip
-  // await too, since the session can change while a binary frame inflates.
-  const isStaleFrame = (gen: number): boolean => disposed || gen !== generation;
-  let inflight: Promise<void> | null = null;
-  const queued: Array<{ gen: number; data: unknown }> = [];
-  const pump = () => {
-    while (inflight === null && queued.length > 0) {
-      const { gen, data } = queued.shift()!;
-      if (isStaleFrame(gen)) continue; // superseded socket or disposed session — drop
-      if (typeof data === "string") {
-        void processServerFrame(gen, data); // sync: the text path has no await before it returns
-      } else {
-        // finally re-pumps so frames buffered during the gunzip drain in order.
-        inflight = processServerFrame(gen, data)
-          .catch(() => {})
-          .finally(() => {
-            inflight = null;
-            pump();
-          });
-      }
-    }
-  };
-  const onServerFrame = (gen: number, data: unknown) => {
-    traffic.inBytes += typeof data === "string" ? data.length : ((data as ArrayBuffer).byteLength ?? 0);
-    const deliver = () => {
-      queued.push({ gen, data });
-      pump();
-    };
-    if (simulatedLatencyMs > 0 || simulatedJitterMs > 0) {
-      recvLine.push(deliver);
-      return;
-    }
-    deliver();
-  };
-
-  async function processServerFrame(gen: number, data: unknown): Promise<void> {
-    if (typeof data !== "string") {
-      const sync = await gunzipWorldSync(new Uint8Array(data as ArrayBuffer));
-      // The gunzip spanned macrotasks — a reconnect or dispose in that window
-      // makes this worldSync stale; applying it would clobber the live replica.
-      if (isStaleFrame(gen)) return;
-      if (sync) {
+  function onMessage(message: ServerMessage | WorldSync): void {
+    switch (message.t) {
+      case "worldSync": {
         // A sync for a dimension we're no longer in is a stale resync that
         // raced a travel swap — applying it would write the wrong world's
         // block diff into this replica.
-        if (sync.dimension !== state.dimension) return;
-        applyWorldSync(sync);
+        if (message.dimension !== state.dimension) return;
+        applyWorldSync(message);
         setStatus("online");
+        return;
       }
-      return;
-    }
-    const message = decodeServerFrame(data);
-    if (!message) return;
-    switch (message.t) {
       case "tick": {
         delayCtl.onTickArrival(performance.now(), message.n);
         serverTickTimeMs = message.n * TICK_SECONDS * 1000;
@@ -808,69 +615,6 @@ export async function connectNetworkSession(
     }
   }
 
-  // ── reconnect ladder ────────────────────────────────────────────────────────
-  let reconnectAttempt = 0;
-  let reconnectTimer: ReturnType<typeof setTimeout> | null = null;
-
-  const onSocketClosed = (gen: number, code: number, reason: string) => {
-    if (disposed) return;
-    // Only the live socket's close counts. A stale generation is a superseded
-    // socket closing (the server kicked it, or it lost a reconnect race) — the
-    // session it belonged to is already gone. Bumping the counter here makes
-    // this socket stale too, so its error+close pair acts once, not twice.
-    if (gen !== generation) return;
-    generation += 1;
-    if (FATAL_CLOSES.has(code) || !options.reconnect) {
-      setStatus("closed", `${code} ${reason}`);
-      return;
-    }
-    scheduleReconnect();
-  };
-
-  const scheduleReconnect = () => {
-    if (disposed) return;
-    if (reconnectAttempt >= RECONNECT_DELAYS_MS.length) {
-      setStatus("closed", "could not reconnect");
-      return;
-    }
-    if (reconnectTimer) clearTimeout(reconnectTimer); // never leave a ladder rung orphaned
-    const delay = RECONNECT_DELAYS_MS[reconnectAttempt];
-    reconnectAttempt += 1;
-    setStatus("reconnecting", `attempt ${reconnectAttempt}`);
-    reconnectTimer = setTimeout(() => void tryReconnectOnce(), delay);
-  };
-
-  async function tryReconnectOnce(): Promise<void> {
-    if (disposed || !options.reconnect) return;
-    const grant = await options.reconnect();
-    if (disposed) return;
-    if (!grant) {
-      scheduleReconnect();
-      return;
-    }
-    try {
-      const resumed = await handshake(grant.ticket, grant.url);
-      if (disposed) return;
-      // Same room, same id: keep the replica; the world-sync that follows
-      // re-seeds it. Just refresh the roster and the server-time anchor.
-      // EXCEPT when the server has us in another dimension (a drop raced a
-      // travel, or we were moved while away) — then rebuild for it first so
-      // the incoming sync lands in the right world.
-      if (resumed.dimension !== state.dimension) {
-        adoptDimension(resumed.dimension, resumed.tick, resumed.dayClock);
-      } else {
-        serverTickTimeMs = resumed.tick * TICK_SECONDS * 1000;
-      }
-      applyRoster(resumed.players);
-      reconnectAttempt = 0;
-      setStatus("syncing");
-    } catch (error) {
-      if (disposed) return;
-      if (error instanceof RefusedError && FATAL_REFUSALS.has(error.code)) setStatus("closed", `${error.code} ${error.reason}`);
-      else scheduleReconnect();
-    }
-  }
-
   // ── outbound ────────────────────────────────────────────────────────────────
   let seq = 0;
   let lastPoseSentMs = 0;
@@ -885,7 +629,7 @@ export async function connectNetworkSession(
     // adding EYE_HEIGHT — sending eye height here would double that offset.
     // Attacks additionally carry the render-time view stamp so the server can
     // rewind melee target selection to what this player saw (bounded there).
-    delayedSend(
+    connection.send(
       encodeClientMessage({
         t: "cmd",
         seq,
@@ -918,7 +662,7 @@ export async function connectNetworkSession(
     },
     roster: () => [...dims.entries()].map(([id, dimension]) => ({ id, name: names.get(id) ?? "player", dimension })),
     kick(targetId) {
-      if (targetId !== playerId) delayedSend(encodeClientMessage({ t: "kick", targetId }));
+      if (targetId !== playerId) connection.send(encodeClientMessage({ t: "kick", targetId }));
     },
     drainEvents: () => pendingEvents.splice(0, pendingEvents.length),
     status: () => status,
@@ -934,28 +678,24 @@ export async function connectNetworkSession(
     },
 
     sendChat(text) {
-      if (text.trim()) delayedSend(encodeClientMessage({ t: "chat", text: text.slice(0, 256) }));
+      if (text.trim()) connection.send(encodeClientMessage({ t: "chat", text: text.slice(0, 256) }));
     },
 
-    setSimulatedLatency(ms, jitterMs) {
-      simulatedLatencyMs = Math.max(0, Math.floor(ms));
-      simulatedJitterMs = Math.max(0, Math.floor(jitterMs ?? 0));
-    },
-    simulatedLatency: () => simulatedLatencyMs,
-    simulatedJitter: () => simulatedJitterMs,
+    setSimulatedLatency: latency.set,
+    simulatedLatency: latency.latencyMs,
+    simulatedJitter: latency.jitterMs,
 
     netStats: () => ({
       rttMs: clock.rttMs(),
       jitterMs: delayCtl.jitterMs(),
       interpDelayMs: delayCtl.currentDelayMs(),
-      inKBps: traffic.inKBps,
-      outKBps: traffic.outKBps,
+      ...traffic.rates(),
       pendingPredictions: ledger.size()
     }),
 
     afterFrame(nowMs) {
-      rollTrafficWindow(nowMs);
-      const socketOpen = ws?.readyState === WebSocket.OPEN;
+      traffic.roll(nowMs);
+      const open = connection.isOpen();
       // Predictive-mining capture: any journal entries at this point are
       // breaks the replica step just committed (placement and server writes
       // drain inline where they happen). While disconnected the server can't
@@ -963,7 +703,7 @@ export async function connectNetworkSession(
       // undo it on the spot instead of ledgering it.
       const mined = state.blockChanges.drainEditsDetailed().filter((e) => e.block !== e.prev);
       if (mined.length > 0) {
-        if (socketOpen && status === "online") {
+        if (open && status === "online") {
           ledger.add("break", mined, null, performance.now(), clock.rttMs());
         } else {
           for (const edit of [...mined].reverse()) {
@@ -985,7 +725,6 @@ export async function connectNetworkSession(
         if (prediction.refund) refundToInventory(prediction.refund);
         state.blockChanges.drainEditsDetailed(); // reverts aren't predictions either
       }
-      const open = socketOpen;
       // Pose stream at tick rate — but NOT while a travel swap awaits its
       // worldSync: the fresh replica seated `self` at a generic spawn, and
       // streaming that transient position can walk the server player out of
@@ -994,7 +733,7 @@ export async function connectNetworkSession(
       if (open && !adoptSelfFromSync && nowMs - lastPoseSentMs >= TICK_SECONDS * 1000) {
         lastPoseSentMs = nowMs;
         seq += 1;
-        delayedSend(
+        connection.send(
           encodeClientMessage({
             t: "pose",
             seq,
@@ -1012,7 +751,7 @@ export async function connectNetworkSession(
       }
       if (open && nowMs - lastPingMs >= PING_INTERVAL_MS) {
         lastPingMs = nowMs;
-        delayedSend(encodeClientMessage({ t: "ping", id: seq, tMs: nowMs }));
+        connection.send(encodeClientMessage({ t: "ping", id: seq, tMs: nowMs }));
       }
       // Interpolation: remote entities render in the past, far enough to
       // absorb the measured arrival jitter (adaptive, slewed — no warping).
@@ -1040,19 +779,7 @@ export async function connectNetworkSession(
       }
     },
 
-    dispose() {
-      if (disposed) return; // a crashed game, then its screen, both end it
-      disposed = true;
-      if (reconnectTimer) clearTimeout(reconnectTimer);
-      sendLine.clear();
-      recvLine.clear();
-      setStatus("closed", "left world");
-      try {
-        ws?.close(1000, "leaving");
-      } catch {
-        /* already closed */
-      }
-    }
+    dispose: connection.dispose
   };
   return session;
 }
