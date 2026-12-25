@@ -334,4 +334,24 @@ describe("one player's doings leave the others alone", () => {
     tickRoom(online.room);
     expect(state.thrownSpears.map((s) => s.owner)).toEqual([bob.id]);
   });
+
+  test("only its owner can tell a pet to sit", async () => {
+    online = await openOnlineRoom();
+    const alice = await online.join("alice", "owner");
+    const bob = await online.join("bob");
+    await standBefore(alice, BlockId.Air);
+    const { state } = online.room.engine;
+    const { x, y, z } = alice.there.position;
+    pushMob(state, "wolf", false, x, y + 1, z - 2, () => 0.5);
+    const wolf = state.mobs.at(-1)!;
+    wolf.owner = "alice";
+    wolf.faction = "ally";
+    bob.there.position.copy(alice.there.position);
+    for (const player of [alice, bob]) Object.assign(player.there, { yaw: 0, pitch: 0 });
+
+    online.room.engine.dispatch({ type: "placeBlock" }, "bob");
+    expect(wolf.sitting ?? false).toBe(false);
+    online.room.engine.dispatch({ type: "placeBlock" }, "alice");
+    expect(wolf.sitting).toBe(true);
+  });
 });
