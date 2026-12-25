@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, setDefaultTimeout, test } from "bun:test";
 import { BlockId } from "@/lib/world";
-import { CHEST_SLOTS, EYE_HEIGHT } from "@/lib/game/config";
+import { CHEST_SLOTS, EYE_HEIGHT, MAX_OXYGEN } from "@/lib/game/config";
 import { CONTAINER_SLOT_BASE } from "@/lib/game/engine/commands";
 import { EVENT_SCOPE } from "@/lib/game/engine/eventScope";
 import { pushMob } from "@/lib/game/engine/systems/spawnDirector";
@@ -398,5 +398,23 @@ describe("one player's doings leave the others alone", () => {
     for (const slot of ARMOR_SLOTS) alice.session.dispatch({ type: "unequipArmor", slot });
     await online.exchange();
     expect(ARMOR_SLOTS.filter((slot) => alice.here.equippedArmor[slot] !== null)).toEqual([]);
+  });
+});
+
+describe("the bars online", () => {
+  test("the breath bar empties underwater, as it does on the server", async () => {
+    online = await openOnlineRoom();
+    const alice = await online.join("alice", "owner");
+    const { state } = online.room.engine;
+    const { x, y, z } = alice.there.position;
+    state.blockChanges.set(Math.floor(x), Math.floor(y + EYE_HEIGHT), Math.floor(z), BlockId.Water);
+    await online.exchange(105); // over 5 seconds, a third of a breath; surfacing then ends on a step too small to send by itself
+    expect(alice.there.oxygen).toBeLessThan(7);
+    expect(Math.abs(alice.here.oxygen - alice.there.oxygen)).toBeLessThan(0.3);
+
+    state.blockChanges.set(Math.floor(x), Math.floor(y + EYE_HEIGHT), Math.floor(z), BlockId.Air);
+    await online.exchange(40);
+    expect(alice.there.oxygen).toBe(MAX_OXYGEN);
+    expect(alice.here.oxygen).toBe(MAX_OXYGEN); // exactly full, or the bar never hides
   });
 });

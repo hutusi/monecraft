@@ -1,4 +1,5 @@
 import { GameEngine, type DispatchOptions } from "@/lib/game/engine/GameEngine";
+import { MAX_OXYGEN } from "@/lib/game/config";
 import type { Command } from "@/lib/game/engine/commands";
 import { isGameMode } from "@/lib/game/gameModes";
 import { createMobPoseHistory, MELEE_REWIND_MAX_TICKS } from "./mobHistory";
@@ -1143,7 +1144,10 @@ export class Room {
     if (!previous || previous.selectedSlot !== player.selectedSlot) delta.selectedSlot = player.selectedSlot;
     if (!previous || previous.hearts !== player.hearts) delta.hearts = player.hearts;
     if (!previous || previous.hunger !== player.hunger) delta.hunger = player.hunger;
-    if (!previous || Math.abs(previous.oxygen - player.oxygen) > 0.24) delta.oxygen = player.oxygen;
+    // Breath drains a little every tick. Send it in steps the bar can show, but
+    // always send empty and full: the bar hides only at exactly full.
+    const breathEnds = player.oxygen === 0 || player.oxygen === MAX_OXYGEN;
+    if (!previous || Math.abs(previous.oxygen - player.oxygen) > 0.24 || (breathEnds && previous.oxygen !== player.oxygen)) delta.oxygen = player.oxygen;
     if (!previous || previous.xp !== player.xp) delta.xp = player.xp;
     if (!previous || previous.isDead !== player.isDead) delta.isDead = player.isDead;
     if (!previous || previous.respawnSeconds !== respawnSeconds) delta.respawnSeconds = respawnSeconds;
@@ -1173,7 +1177,7 @@ export class Room {
       selectedSlot: player.selectedSlot,
       hearts: player.hearts,
       hunger: player.hunger,
-      oxygen: player.oxygen,
+      oxygen: delta.oxygen ?? previous?.oxygen ?? player.oxygen, // as last sent, or a slow drain never adds up to a step
       xp: player.xp,
       isDead: player.isDead,
       respawnSeconds,
