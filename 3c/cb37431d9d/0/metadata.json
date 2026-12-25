@@ -1,0 +1,46 @@
+{
+  "cli_version": "0.7.5",
+  "checkpoint_id": "3ccb37431d9d",
+  "session_id": "dd198a6b-0bee-462e-adad-ea73c84c4b4a",
+  "strategy": "manual-commit",
+  "created_at": "2026-12-25T13:05:34.744294Z",
+  "branch": "fix/online-panels-and-events",
+  "checkpoints_count": 0,
+  "files_touched": [
+    "CHANGELOG.md",
+    "docs/adding-content.md",
+    "docs/architecture.md",
+    "docs/protocol.md",
+    "docs/testing.md",
+    "lib/game/engine/GameEngine.ts",
+    "lib/game/engine/eventScope.test.ts",
+    "lib/game/engine/eventScope.ts",
+    "server/online.test.ts",
+    "server/room.test.ts",
+    "server/room.ts"
+  ],
+  "agent": "Claude Code",
+  "model": "claude-opus-5-6",
+  "turn_id": "4e29c01ae7b6",
+  "checkpoint_transcript_start": 1231,
+  "transcript_lines_at_start": 1231,
+  "token_usage": {
+    "input_tokens": 0,
+    "cache_creation_tokens": 0,
+    "cache_read_tokens": 0,
+    "output_tokens": 0,
+    "api_call_count": 0
+  },
+  "initial_attribution": {
+    "calculated_at": "2026-12-25T13:05:34.498222Z",
+    "agent_lines": 267,
+    "agent_removed": 77,
+    "human_added": 0,
+    "human_modified": 0,
+    "human_removed": 0,
+    "total_committed": 267,
+    "total_lines_changed": 344,
+    "agent_percentage": 100,
+    "metric_version": 2
+  }
+}
