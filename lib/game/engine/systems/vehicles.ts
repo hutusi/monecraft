@@ -1,7 +1,6 @@
 import * as THREE from "three";
 import { BlockId, collidesAt, isRailBlock, railAxis, voxelRaycast, waterSurfaceRaycast } from "@/lib/world";
 import {
-  EYE_HEIGHT,
   PLAYER_HALF_WIDTH,
   PLAYER_HEIGHT,
   MAX_VEHICLES,
@@ -27,7 +26,7 @@ import {
 import { adjustSlotCount } from "@/lib/game/inventory";
 import type { VehicleKind } from "@/lib/game/types";
 import type { EmitGameEvent, FrameInput, GameState, PlayerState, VehicleState } from "../state";
-import { lookDirection } from "./playerMotion";
+import { lookDirection, playerEye } from "./playerMotion";
 
 const scratchEye = new THREE.Vector3();
 const scratchDir = new THREE.Vector3();
@@ -369,7 +368,7 @@ function syncPlayerToVehicle(player: PlayerState, vehicle: VehicleState): void {
 }
 
 function aimedVehicle(state: GameState, player: PlayerState): VehicleState | null {
-  scratchEye.set(player.position.x, player.position.y + EYE_HEIGHT, player.position.z);
+  playerEye(player, scratchEye);
   lookDirection(player.yaw, player.pitch, scratchDir);
   let best: VehicleState | null = null;
   let bestT = VEHICLE_BOARD_REACH;
@@ -405,7 +404,7 @@ export function tryPlaceVehicle(state: GameState, player: PlayerState, emit: Emi
     emit({ type: "vehiclePlaceFailed" }); // world is at the vehicle cap — refuse to keep saves bounded
     return true;
   }
-  scratchEye.set(player.position.x, player.position.y + EYE_HEIGHT, player.position.z);
+  playerEye(player, scratchEye);
   lookDirection(player.yaw, player.pitch, scratchDir);
   let vehicle: VehicleState;
   if (kind === "minecart") {

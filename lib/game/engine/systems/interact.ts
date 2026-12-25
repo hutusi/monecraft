@@ -4,7 +4,6 @@ import {
   BONE_MEAL_CROP_STAGES_MAX,
   BREED_FED_WINDOW_SECONDS,
   CHEST_SLOTS,
-  EYE_HEIGHT,
   MINE_REACH,
   PET_FIGHT_RANGE,
   PET_TAMED_HP,
@@ -23,7 +22,7 @@ import { allEligiblePlayersSleeping } from "../players";
 import { findAimedMobIndex } from "./combat";
 import { fillWorldgenChestIfUnlooted } from "./dungeon";
 import { primeTnt } from "./explosion";
-import { lookDirection } from "./playerMotion";
+import { lookDirection, playerEye } from "./playerMotion";
 import { pressButton, toggleLever } from "./redstone";
 import { growTreeAt } from "./treeGrowth";
 
@@ -95,7 +94,7 @@ const INTERACTIONS: Record<InteractiveKind, Interaction> = {
  */
 export function tryInteractBlock(state: GameState, player: PlayerState, emit: EmitGameEvent): boolean {
   const { world } = state;
-  scratchEye.set(player.position.x, player.position.y + EYE_HEIGHT, player.position.z);
+  playerEye(player, scratchEye);
   lookDirection(player.yaw, player.pitch, scratchDir);
   const result = voxelRaycast(world, scratchEye, scratchDir, MINE_REACH);
   if (!result) return false;
@@ -320,7 +319,7 @@ export function tryUseHeldItem(state: GameState, player: PlayerState, emit: Emit
   if (!isHoe && !isSeeds && !isTorch && !isSapling && !isBoneMeal && !isBucket && !isWaterBucket && !isLavaBucket) return false;
 
   const { world } = state;
-  scratchEye.set(player.position.x, player.position.y + EYE_HEIGHT, player.position.z);
+  playerEye(player, scratchEye);
   lookDirection(player.yaw, player.pitch, scratchDir);
   const result = voxelRaycast(world, scratchEye, scratchDir, MINE_REACH);
 

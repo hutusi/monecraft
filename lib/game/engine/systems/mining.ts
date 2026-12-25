@@ -14,7 +14,7 @@ import {
   orientStair,
   voxelRaycast
 } from "@/lib/world";
-import { BARE_HAND_MINE_POWER, CHEST_SLOTS, EYE_HEIGHT, MINE_REACH, MINING_RATE, PLAYER_HALF_WIDTH, PLAYER_HEIGHT } from "@/lib/game/config";
+import { BARE_HAND_MINE_POWER, CHEST_SLOTS, MINE_REACH, MINING_RATE, PLAYER_HALF_WIDTH, PLAYER_HEIGHT } from "@/lib/game/config";
 import { BREAK_HARDNESS, createEmptySlot, rollBlockDrops } from "@/lib/game/items";
 import { adjustSlotCount, consumeToolDurability, tryInsertSlots } from "@/lib/game/inventory";
 import { canEditBlocks, freeBuild } from "@/lib/game/gameModes";
@@ -22,7 +22,7 @@ import type { EmitGameEvent, FrameInput, GameState, PlayerState } from "../state
 import { efficiencyMultiplier, fortuneLevel } from "@/lib/game/enchantments";
 import { fillWorldgenChestIfUnlooted } from "./dungeon";
 import { clearAttachedPortal } from "./portal";
-import { lookDirection } from "./playerMotion";
+import { lookDirection, playerEye } from "./playerMotion";
 import { awardXp, xpForBlock } from "./xp";
 import { hasteMultiplier } from "./statusEffects";
 import { trackRedstoneCell } from "./redstone";
@@ -30,11 +30,6 @@ import type { InventorySlot } from "@/lib/game/types";
 
 const scratchEye = new THREE.Vector3();
 const scratchDir = new THREE.Vector3();
-
-function eyePosition(player: PlayerState, out: THREE.Vector3): THREE.Vector3 {
-  const { position } = player;
-  return out.set(position.x, position.y + EYE_HEIGHT, position.z);
-}
 
 export function selectedTool(player: PlayerState): InventorySlot | null {
   const slot = player.inventory[player.selectedSlot];
@@ -139,7 +134,7 @@ export function tickMining(
 
   const { world } = state;
   const { mining } = player;
-  const origin = eyePosition(player, scratchEye);
+  const origin = playerEye(player, scratchEye);
   const direction = lookDirection(player.yaw, player.pitch, scratchDir);
   const result = voxelRaycast(world, origin, direction, MINE_REACH);
   if (!result) {
@@ -243,7 +238,7 @@ export function tickMining(
 export function placeSelectedBlock(state: GameState, player: PlayerState, emit: EmitGameEvent): void {
   if (!canEditBlocks(player.gameMode)) return; // Adventure and Spectator can't place
   const { world } = state;
-  const origin = eyePosition(player, scratchEye);
+  const origin = playerEye(player, scratchEye);
   const direction = lookDirection(player.yaw, player.pitch, scratchDir);
   const result = voxelRaycast(world, origin, direction, MINE_REACH);
   if (!result) return;

@@ -25,7 +25,6 @@ import {
   BOSS_HP,
   BOSS_SUMMON_RADIUS,
   DAY_CYCLE_SECONDS,
-  EYE_HEIGHT,
   FLY_SPEED,
   GRAVITY,
   JUMP_VELOCITY,
@@ -119,16 +118,26 @@ import {
   type PlayerId,
   type PlayerState
 } from "./state";
-import { allEligiblePlayersSleeping, closePanels, createPlayerState, installPlayerAliases, mustGetPlayer, nearestPlayerTo, resolvePlayerMode } from "./players";
+import {
+  allEligiblePlayersSleeping,
+  canAct,
+  closePanels,
+  createPlayerState,
+  installPlayerAliases,
+  isUsingStation,
+  mustGetPlayer,
+  nearestPlayerTo,
+  resolvePlayerMode
+} from "./players";
 import { daylightAt, dimensionDaylightAt, tickDayNight } from "./systems/dayNight";
 import { tickWeather } from "./systems/weather";
 import { applyDamageWithArmor, applyNonLethalDamage, applyUnmitigatedDamage, tickRespawnTimer } from "./systems/playerLife";
-import { lookDirection, tickPlayerMotion, type MoveTickResult } from "./systems/playerMotion";
+import { landingDamage, lookDirection, playerEye, tickPlayerMotion, type MoveTickResult } from "./systems/playerMotion";
 import { restoreHunger, tickHungerDrain, tickHealthRegen, tickLavaExposure, tickOxygen, tickStarvation, tickWaterExposure } from "./systems/playerStats";
 import { addEffect, clearEffects, EFFECT_ORDER, hasEffect, jumpBoostBonus, speedMultiplier, strengthBonus, tickStatusEffects } from "./systems/statusEffects";
 import { awardXp, spendXpLevels, xpLevel, xpProgress } from "./systems/xp";
 import { xpForMob } from "@/lib/game/mobXp";
-import { applyEnchant, canEnchant, featherFallingReduction, knockbackBonus, lootingLevel, sharpnessBonus } from "@/lib/game/enchantments";
+import { applyEnchant, canEnchant, knockbackBonus, lootingLevel, sharpnessBonus } from "@/lib/game/enchantments";
 import { placeSelectedBlock, resetMining, tickMining } from "./systems/mining";
 import {
   INTERACTIVE_BLOCKS,
@@ -548,13 +557,12 @@ export class GameEngine {
     player.pitch = Math.max(-Math.PI / 2 + 0.01, Math.min(Math.PI / 2 - 0.01, pose.pitch));
     player.onGround = pose.onGround;
 
-    // Landing: the same threshold/formula as tickPlayerMotion, on the
-    // velocity the pose stream implies (Feather Falling honored, armor path).
+    // Landing: judged by the same rule as local physics, on the velocity the
+    // pose stream implies.
     const didLand = !wasGrounded && pose.onGround && verticalSpeed < 0;
-    if (!free && didLand && verticalSpeed < -14) {
-      const raw = Math.min(19, Math.floor((-verticalSpeed - 13) * 0.5));
-      const softened = raw * (1 - featherFallingReduction(player.equippedArmor.boots));
-      this.damageCombat(player, Math.max(1, Math.round(softened)));
+    if (!free && didLand) {
+      const damage = landingDamage(player, -verticalSpeed);
+      if (damage > 0) this.damageCombat(player, damage);
     }
 
     const moving = horizontal > 1e-3;
@@ -874,7 +882,7 @@ export class GameEngine {
         break;
       }
       case "eatFood": {
-        if (player.isDead || player.inventoryOpen || state.sleepTimer > 0 || !canInteract(player.gameMode)) break;
+        if (!canAct(state, player)) break;
         const slot = player.inventory[player.selectedSlot];
         if (!slot?.id || slot.kind !== "food" || !slot.hunger || slot.count <= 0) break;
         const next = inv.adjustSlotCount(player.inventory, slot.id, -1, player.selectedSlot);
@@ -890,7 +898,7 @@ export class GameEngine {
         break;
       }
       case "drinkPotion": {
-        if (player.isDead || player.inventoryOpen || state.sleepTimer > 0 || !canInteract(player.gameMode)) break;
+        if (!canAct(state, player)) break;
         const slot = player.inventory[player.selectedSlot];
         if (!slot?.id || !slot.effect || slot.count <= 0) break;
         const next = inv.adjustSlotCount(player.inventory, slot.id, -1, player.selectedSlot);
@@ -902,7 +910,7 @@ export class GameEngine {
       }
       case "enchant": {
         // Only at an open enchanting table; applies to the selected item instance.
-        if (player.isDead || !canInteract(player.gameMode) || player.craftingStation !== "enchanting") break;
+        if (!isUsingStation(player, "enchanting")) break;
         const slot = player.inventory[player.selectedSlot];
         if (!canEnchant(slot, command.enchant)) break;
         if (!spendXpLevels(player, ENCHANT_COST_LEVELS)) break; // too few levels
@@ -914,7 +922,7 @@ export class GameEngine {
       }
       case "anvilCombine": {
         // Combine a duplicate of the selected gear into it: repair + merge enchants.
-        if (player.isDead || !canInteract(player.gameMode) || player.craftingStation !== "anvil") break;
+        if (!isUsingStation(player, "anvil")) break;
         const i = player.selectedSlot;
         const target = player.inventory[i];
         if (!isAnvilGear(target)) break;
@@ -930,7 +938,7 @@ export class GameEngine {
       }
       case "anvilRepair": {
         // Repair the selected gear by consuming one unit of its tier material.
-        if (player.isDead || !canInteract(player.gameMode) || player.craftingStation !== "anvil") break;
+        if (!isUsingStation(player, "anvil")) break;
         const i = player.selectedSlot;
         const target = player.inventory[i];
         if (!canMaterialRepair(target, player.inventory)) break;
@@ -945,7 +953,7 @@ export class GameEngine {
       }
       case "anvilRename": {
         // Rename the selected durable item (or clear the name with "").
-        if (player.isDead || !canInteract(player.gameMode) || player.craftingStation !== "anvil") break;
+        if (!isUsingStation(player, "anvil")) break;
         const slot = player.inventory[player.selectedSlot];
         if (!isAnvilGear(slot)) break;
         const name = sanitizeCustomName(command.name);
@@ -959,7 +967,7 @@ export class GameEngine {
       }
       case "grindstoneStrip": {
         // Strip the selected gear's enchantments, refunding XP for them.
-        if (player.isDead || !canInteract(player.gameMode) || player.craftingStation !== "grindstone") break;
+        if (!isUsingStation(player, "grindstone")) break;
         const slot = player.inventory[player.selectedSlot];
         if (!canStripEnchantments(slot)) break;
         player.xp += enchantRefund(slot);
@@ -970,7 +978,7 @@ export class GameEngine {
         break;
       }
       case "placeBlock": {
-        if (player.isDead || player.inventoryOpen || state.sleepTimer > 0 || !canInteract(player.gameMode)) break;
+        if (!canAct(state, player)) break;
         // Spears consume the right-click/E action before all world interaction.
         if (tryThrowSelectedSpear(state, player, this.emit, this.rng)) break;
         // Right-click precedence: feed an aimed animal, then interact with the
@@ -1002,7 +1010,7 @@ export class GameEngine {
         break;
       }
       case "attack": {
-        if (player.isDead || player.inventoryOpen || state.sleepTimer > 0 || !canInteract(player.gameMode)) break;
+        if (!canAct(state, player)) break;
         this.emit({ type: "attackSwung" });
         // A held bow fires arrows instead of meleeing; tryFireBow no-ops on
         // cooldown or with no arrows, but the swing animation still plays.
@@ -1320,14 +1328,14 @@ export class GameEngine {
     const state = this.state;
     const player = state.players.get(state.primaryPlayerId);
     if (!player) return null;
-    if (player.isDead || player.inventoryOpen || state.sleepTimer > 0 || !canInteract(player.gameMode) || !canEditBlocks(player.gameMode)) return null;
+    if (!canAct(state, player) || !canEditBlocks(player.gameMode)) return null;
     // Only a plain placeable block in hand: every item-driven branch of the
     // right-click chain (spear, boat, hoe, seeds, food, rod, totem, horn) is
     // excluded by kind alone.
     const slot = player.inventory[player.selectedSlot];
     if (!slot || !slot.id || slot.kind !== "block" || slot.count <= 0 || slot.blockId === undefined || slot.blockId === BlockId.Bedrock) return null;
 
-    const origin = new THREE.Vector3(player.position.x, player.position.y + EYE_HEIGHT, player.position.z);
+    const origin = playerEye(player, new THREE.Vector3());
     const direction = lookDirection(player.yaw, player.pitch, new THREE.Vector3());
     const hit = voxelRaycast(state.world, origin, direction, MINE_REACH);
     if (!hit) return null;
@@ -1442,25 +1450,20 @@ export class GameEngine {
 
   /** Armor-mitigated combat damage to a specific player (mob melee/arrows, explosions). */
   private damageCombat = (player: PlayerState, amount: number): void => {
-    const heartsBefore = player.hearts;
-    const died = applyDamageWithArmor(player, amount, this.rng);
-    if (died) {
-      if (this.state.hardcore) return void this.triggerGameOver(player);
-      clearEffects(player);
-      resetMining(player);
-      closePanels(player);
-      this.emit({ type: "died" }, player.id);
-    } else if (player.hearts < heartsBefore) {
-      this.emit({ type: "playerHurt" }, player.id);
-    }
+    this.hurt(player, () => applyDamageWithArmor(player, amount, this.rng));
   };
 
   /** Armor-bypassing environmental damage to a specific player (fall/void/lava/water/drowning/starvation). */
   private damageEnvironmental = (player: PlayerState, amount: number): void => {
+    this.hurt(player, () => applyUnmitigatedDamage(player, amount));
+  };
+
+  /** What follows any damage: the death it caused, or the hurt it left. `applyDamage` returns whether it killed. */
+  private hurt(player: PlayerState, applyDamage: () => boolean): void {
     const heartsBefore = player.hearts;
-    const died = applyUnmitigatedDamage(player, amount);
+    const died = applyDamage();
     if (died) {
-      if (this.state.hardcore) return void this.triggerGameOver(player);
+      if (this.state.hardcore) return this.triggerGameOver(player);
       clearEffects(player);
       resetMining(player);
       closePanels(player);
@@ -1468,7 +1471,7 @@ export class GameEngine {
     } else if (player.hearts < heartsBefore) {
       this.emit({ type: "playerHurt" }, player.id);
     }
-  };
+  }
 
   /**
    * Hardcore permadeath. The run is over: instead of the respawn countdown the

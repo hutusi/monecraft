@@ -2,6 +2,7 @@ import * as THREE from "three";
 import { collidesAt, hasSupportUnderPlayer } from "@/lib/world";
 import { canFly, isNoclip } from "@/lib/game/gameModes";
 import {
+  EYE_HEIGHT,
   CROUCH_SPEED,
   FLY_SPEED,
   GRAVITY,
@@ -41,10 +42,28 @@ export function forwardFromYaw(yaw: number, out: THREE.Vector3): THREE.Vector3 {
   return out.set(-Math.sin(yaw), 0, -Math.cos(yaw)).normalize();
 }
 
+/** The point a player sees and aims from. Pairs with lookDirection to make an aim ray. */
+export function playerEye(player: PlayerState, out: THREE.Vector3): THREE.Vector3 {
+  const { x, y, z } = player.position;
+  return out.set(x, y + EYE_HEIGHT, z);
+}
+
 /** Full look direction for yaw+pitch — what the camera's getWorldDirection returns. */
 export function lookDirection(yaw: number, pitch: number, out: THREE.Vector3): THREE.Vector3 {
   const cp = Math.cos(pitch);
   return out.set(-cp * Math.sin(yaw), Math.sin(pitch), -cp * Math.cos(yaw));
+}
+
+/**
+ * Damage for touching down at `fallSpeed` (downward, so positive), before armor;
+ * 0 for a landing soft enough to walk off. Any fall that hurts costs at least
+ * half a heart; Feather Falling on worn boots softens it. Shared by the local
+ * physics and the server, which reads the speed off a client's pose stream.
+ */
+export function landingDamage(player: PlayerState, fallSpeed: number): number {
+  if (fallSpeed <= 14) return 0;
+  const raw = Math.min(19, Math.floor((fallSpeed - 13) * 0.5));
+  return Math.max(1, Math.round(raw * (1 - featherFallingReduction(player.equippedArmor.boots))));
 }
 
 export function tickPlayerMotion(state: GameState, player: PlayerState, input: FrameInput, dt: number, applyDamage: (amount: number) => void): MoveTickResult {
@@ -173,12 +192,9 @@ export function tickPlayerMotion(state: GameState, player: PlayerState, input: F
   player.position.x = Math.min(world.sizeX - WORLD_BORDER_PADDING, Math.max(WORLD_BORDER_PADDING, player.position.x));
   player.position.z = Math.min(world.sizeZ - WORLD_BORDER_PADDING, Math.max(WORLD_BORDER_PADDING, player.position.z));
 
-  if (!wasGrounded && player.onGround && vyBeforeMove < -14) {
-    // Any fall hard enough to trigger this deals at least half a heart; Feather
-    // Falling on worn boots softens the landing before armor mitigation.
-    const raw = Math.min(19, Math.floor((-vyBeforeMove - 13) * 0.5));
-    const softened = raw * (1 - featherFallingReduction(player.equippedArmor.boots));
-    applyDamage(Math.max(1, Math.round(softened)));
+  if (!wasGrounded && player.onGround) {
+    const damage = landingDamage(player, -vyBeforeMove);
+    if (damage > 0) applyDamage(damage);
   }
 
   const inVoid = player.position.y < -4;

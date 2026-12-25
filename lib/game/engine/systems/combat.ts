@@ -8,7 +8,6 @@ import {
   BOW_COOLDOWN_SECONDS,
   BOW_DURABILITY_PER_SHOT,
   BOW_KNOCKBACK,
-  EYE_HEIGHT,
   FIST_DAMAGE,
   MELEE_KNOCKBACK_IMPULSE
 } from "@/lib/game/config";
@@ -17,7 +16,7 @@ import { powerBonus, punchKnockback } from "@/lib/game/enchantments";
 import type { InventorySlot, MobKind } from "@/lib/game/types";
 import type { EmitGameEvent, GameState, MobState, PlayerState } from "../state";
 import { spawnArrow } from "../projectiles";
-import { lookDirection } from "./playerMotion";
+import { lookDirection, playerEye } from "./playerMotion";
 
 const scratchForward = new THREE.Vector3();
 const scratchOrigin = new THREE.Vector3();
@@ -52,8 +51,7 @@ const livePosition: MobPositionOf = (mob) => mob.position;
  * "what am I pointing at" rule.
  */
 export function findAimedMobIndex(state: GameState, player: PlayerState, reach = ATTACK_REACH, posOf: MobPositionOf = livePosition): number {
-  const { position } = player;
-  scratchOrigin.set(position.x, position.y + EYE_HEIGHT, position.z);
+  playerEye(player, scratchOrigin);
   lookDirection(player.yaw, player.pitch, scratchForward);
 
   let bestIndex = -1;
@@ -129,8 +127,8 @@ export function tryFireBow(state: GameState, player: PlayerState, emit: EmitGame
   if (player.timers.bowCooldownTimer > 0) return false;
   if ((countsById(player.inventory).get("arrow") ?? 0) < 1) return false;
 
-  const { position, yaw, pitch } = player;
-  scratchOrigin.set(position.x, position.y + EYE_HEIGHT, position.z);
+  const { yaw, pitch } = player;
+  playerEye(player, scratchOrigin);
   lookDirection(yaw, pitch, scratchForward);
   // Power and Punch are bow-only enchants, read off the held bow at the one fire seam.
   spawnArrow(state, scratchOrigin.x, scratchOrigin.y, scratchOrigin.z, scratchForward, {

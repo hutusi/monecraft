@@ -1,9 +1,9 @@
 import * as THREE from "three";
 import { MAX_HEARTS, MAX_HUNGER, MAX_OXYGEN } from "@/lib/game/config";
-import { mobsThreaten, type GameMode } from "@/lib/game/gameModes";
+import { canInteract, mobsThreaten, type GameMode } from "@/lib/game/gameModes";
 import { createEmptyArmorEquipment, createInitialInventory } from "@/lib/game/items";
 import { restoreGameMode, restoreGameOver } from "@/lib/game/save";
-import type { SavedPlayer } from "@/lib/game/types";
+import type { CraftingStation, SavedPlayer } from "@/lib/game/types";
 import { createIdleInput, createPlayerTimers } from "./state";
 import type { GameState, PlayerId, PlayerState, PlayerTimers, WorldTimers } from "./state";
 
@@ -147,6 +147,16 @@ export function closePanels(player: PlayerState): void {
   player.craftingStation = null;
   player.activeVillagerProfession = null;
   player.openContainerIndex = null;
+}
+
+/** Whether a player can act on the world right now: alive, awake, nothing open in front of them, and not a spectator. */
+export function canAct(state: GameState, player: PlayerState): boolean {
+  return !player.isDead && !player.inventoryOpen && state.sleepTimer <= 0 && canInteract(player.gameMode);
+}
+
+/** Whether a player is working at this station: its panel is open to them and they can still use it. */
+export function isUsingStation(player: PlayerState, station: CraftingStation): boolean {
+  return !player.isDead && canInteract(player.gameMode) && player.craftingStation === station;
 }
 
 /**
