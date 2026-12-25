@@ -3,7 +3,7 @@
   "checkpoint_id": "72d2ab46ea3a",
   "session_id": "558c93f1-d5ef-4cf9-b587-b400423ca14c",
   "strategy": "manual-commit",
-  "created_at": "2026-12-25T07:37:16.237244Z",
+  "created_at": "2026-12-25T07:39:22.554492Z",
   "branch": "feat/password-reset",
   "checkpoints_count": 0,
   "files_touched": [
@@ -34,24 +34,24 @@
   "checkpoint_transcript_start": 5129,
   "transcript_lines_at_start": 5129,
   "token_usage": {
-    "input_tokens": 0,
-    "cache_creation_tokens": 0,
-    "cache_read_tokens": 0,
-    "output_tokens": 0,
-    "api_call_count": 0
+    "input_tokens": 6,
+    "cache_creation_tokens": 6408,
+    "cache_read_tokens": 666549,
+    "output_tokens": 1879,
+    "api_call_count": 3
   },
   "session_metrics": {
     "turn_count": 4
   },
   "initial_attribution": {
-    "calculated_at": "2026-12-25T07:37:15.609037Z",
-    "agent_lines": 771,
-    "agent_removed": 12,
+    "calculated_at": "2026-12-25T07:39:21.920149Z",
+    "agent_lines": 2,
+    "agent_removed": 2,
     "human_added": 0,
     "human_modified": 0,
     "human_removed": 0,
-    "total_committed": 771,
-    "total_lines_changed": 783,
+    "total_committed": 2,
+    "total_lines_changed": 4,
     "agent_percentage": 100,
     "metric_version": 2
   }
