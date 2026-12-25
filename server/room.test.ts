@@ -309,12 +309,13 @@ describe("room lifecycle", () => {
     await room.handleMessage("alice", { t: "cmd", d: "overworld", seq: 1, cmd: { type: "attack" }, pose });
     (room as unknown as { tick(dt: number): void }).tick(0.05);
 
-    const swungAtB = b
-      .messagesOf("tick")
-      .at(-1)
-      ?.ev.find((e) => e.type === "attackSwung");
-    expect(swungAtB).toBeDefined();
-    expect(swungAtB?.playerId).toBe("alice");
+    const swungAt = (sink: typeof a) =>
+      sink
+        .messagesOf("tick")
+        .at(-1)
+        ?.ev.find((e) => e.type === "attackSwung");
+    expect(swungAt(a)?.playerId).toBe("alice");
+    expect(swungAt(b)).toBeUndefined(); // her swing; on his screen it would be his arm
   });
 
   test("a speed-hacked pose is refused and answered with forcePose; an honest one sticks", async () => {
@@ -828,9 +829,7 @@ describe("melee lag compensation (view-stamped attacks)", () => {
   test("attack commands are budgeted per second; the budget refills at the boundary", async () => {
     const { room } = await makeRoom();
     const a = fakeSink();
-    const b = fakeSink();
     await room.join(claimsFor("alice", "w1", "owner"), a);
-    await room.join(claimsFor("bob", "w1"), b);
     const alice = room.engine.state.players.get("alice")!;
     const pose = { x: alice.position.x, y: alice.position.y, z: alice.position.z, yaw: 0, pitch: 0 };
     const tick = () => (room as unknown as { tick(dt: number): void }).tick(0.05);
@@ -838,7 +837,7 @@ describe("melee lag compensation (view-stamped attacks)", () => {
     // A 20-attack burst inside one second: only 12 swings make it through.
     for (let i = 0; i < 20; i += 1) await room.handleMessage("alice", { t: "cmd", d: "overworld", seq: i + 1, cmd: { type: "attack" }, pose });
     tick();
-    const swings = b
+    const swings = a
       .messagesOf("tick")
       .at(-1)
       ?.ev.filter((e) => e.type === "attackSwung").length;
@@ -849,7 +848,7 @@ describe("melee lag compensation (view-stamped attacks)", () => {
     await room.handleMessage("alice", { t: "cmd", d: "overworld", seq: 99, cmd: { type: "attack" }, pose });
     tick();
     expect(
-      b
+      a
         .messagesOf("tick")
         .at(-1)
         ?.ev.filter((e) => e.type === "attackSwung").length

@@ -2,11 +2,12 @@ import { afterEach, describe, expect, setDefaultTimeout, test } from "bun:test";
 import { BlockId } from "@/lib/world";
 import { CHEST_SLOTS, EYE_HEIGHT } from "@/lib/game/config";
 import { CONTAINER_SLOT_BASE } from "@/lib/game/engine/commands";
+import { EVENT_SCOPE } from "@/lib/game/engine/eventScope";
 import { pushMob } from "@/lib/game/engine/systems/spawnDirector";
 import { createEmptySlot, createSlot } from "@/lib/game/items";
 import { TRADES, tradeProfession } from "@/lib/game/trades";
 import type { InventorySlot } from "@/lib/game/types";
-import { openOnlineRoom, type OnlinePlayer, type OnlineRoom } from "./testSupport";
+import { drainEvents, openOnlineRoom, tickRoom, type OnlinePlayer, type OnlineRoom } from "./testSupport";
 
 /**
  * What only shows with both real halves: real sessions on a real room
@@ -246,5 +247,67 @@ describe("stations online", () => {
     press(alice);
     await online.exchange();
     expectNothingOpen(alice);
+  });
+});
+
+describe("whose event it is", () => {
+  test("opening, dying and respawning are heard by the player they happen to and nobody else", async () => {
+    online = await openOnlineRoom();
+    const alice = await online.join("alice", "owner");
+    const bob = await online.join("bob");
+    await standBefore(alice, BlockId.Chest);
+    drainEvents(alice);
+    drainEvents(bob);
+    await rightClick(alice);
+    (online.room.engine as unknown as { damageEnvironmental(p: unknown, n: number): void }).damageEnvironmental(alice.there, 99);
+    await online.exchange();
+    alice.session.dispatch({ type: "respawn" });
+    await online.exchange(2);
+
+    const personal = (player: OnlinePlayer) =>
+      drainEvents(player)
+        .filter((event) => EVENT_SCOPE[event.type] === "personal")
+        .map((event) => `${event.type}@${event.playerId}`);
+    expect(personal(alice)).toEqual(expect.arrayContaining(["openedContainer@alice", "died@alice", "respawned@alice"]));
+    expect(personal(bob)).toEqual([]);
+  });
+
+  test("what happens in the world still reaches everyone", async () => {
+    online = await openOnlineRoom();
+    const alice = await online.join("alice", "owner");
+    const bob = await online.join("bob");
+    await standBefore(alice, BlockId.DoorNorthUpper);
+    const { x, y, z } = alice.there.position;
+    online.room.engine.state.blockChanges.set(Math.floor(x), Math.floor(y + EYE_HEIGHT) - 1, Math.floor(z) - 2, BlockId.DoorNorthLower);
+    drainEvents(bob);
+    await rightClick(alice);
+    expect(drainEvents(bob)).toContainEqual(expect.objectContaining({ type: "doorToggled", playerId: "alice" }));
+  });
+
+  // Filtering goes by the player id, so a personal event without one would still reach everyone.
+  test("every personal event of a busy minute names its player", async () => {
+    online = await openOnlineRoom();
+    const alice = await online.join("alice", "owner");
+    const { room } = online;
+    const seen: Array<{ type: keyof typeof EVENT_SCOPE; playerId?: string }> = [];
+    const engine = room.engine as unknown as { events: typeof seen; damageEnvironmental(p: unknown, n: number): void };
+    const drain = room.engine.consumeEvents.bind(room.engine);
+    room.engine.consumeEvents = () => {
+      const events = drain();
+      seen.push(...(events as typeof seen));
+      return events;
+    };
+    alice.there.inventory = holding(alice, createSlot("bread", 3), createSlot("wood", 4));
+    alice.there.hunger = 5;
+    const run = (command: Parameters<typeof room.engine.dispatch>[0]) => room.engine.dispatch(command, "alice");
+    run({ type: "eatFood" });
+    run({ type: "craft", recipeId: "planks" });
+    run({ type: "attack" });
+    engine.damageEnvironmental(alice.there, 1);
+    engine.damageEnvironmental(alice.there, 99);
+    tickRoom(room, 80); // through the respawn countdown
+    const personal = seen.filter((event) => EVENT_SCOPE[event.type] === "personal");
+    for (const type of ["ateFood", "attackSwung", "playerHurt", "died", "respawned"] as const) expect(personal.map((event) => event.type)).toContain(type);
+    expect(personal.filter((event) => event.playerId === undefined)).toEqual([]);
   });
 });

@@ -14,6 +14,7 @@ import {
   serializeStats
 } from "@/lib/game/save";
 import type { DimensionId, DimensionSection, SavedPlayer, SaveData } from "@/lib/game/types";
+import { eventsFor } from "@/lib/game/engine/eventScope";
 import { hasWorldPanel } from "@/lib/game/engine/players";
 import type { PlayerState } from "@/lib/game/engine/state";
 import { encodeServerMessage, gzipWorldSync, qAng, qPos } from "@/lib/net/codec";
@@ -937,7 +938,7 @@ export class Room {
         t: "tick",
         n: this.tickCount,
         ...(data.blocks.length > 0 ? { blocks: data.blocks } : {}),
-        ev: data.events,
+        ev: eventsFor(conn.playerId, data.events),
         pp: shed ? [] : this.collectPlayerPoses(this.shardOf(conn), conn.playerId),
         mp: shed ? [] : data.mobPoses,
         ...(!shed && data.vehiclePoses.length > 0 ? { vp: data.vehiclePoses } : {}),

@@ -1814,7 +1814,7 @@ export class GameEngine {
     resetMining(player);
     state.thrownSpears = [];
     player.fishing = null;
-    this.events.push({ type: "respawned" });
+    this.emit({ type: "respawned" }, player.id);
   }
 
   /** Advances the day clock to the next morning after a sleep completes. */

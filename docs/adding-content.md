@@ -72,7 +72,7 @@ Step-by-step recipes for extending the game. See [architecture.md](architecture.
 
 ## A new sound
 
-- One-shots ride on engine events: add a variant to `GameEvent` (`lib/game/engine/state.ts`), emit it from the relevant system via the injected `emit` callback, and route it in `audioDirector.ts`'s `handleEvent`. Continuous sounds derive from state in the director's `sync` instead.
+- One-shots ride on engine events: add a variant to `GameEvent` (`lib/game/engine/state.ts`), emit it from the relevant system via the injected `emit` callback, list it in `EVENT_SCOPE` (`eventScope.ts`) as `personal` or `world`, which decides whether other players in an online world receive it, and route it in `audioDirector.ts`'s `handleEvent`. A `personal` event must carry its player's id: emit it from that player's step or command, or pass the id to `emit`. Continuous sounds derive from state in the director's `sync` instead.
 - Design the sound by ear in the [ZZFX designer](https://killedbyapixel.github.io/ZzFX/), then transcribe the parameters into a `SoundDef` in `lib/game/audio/soundParams.ts` using the named-field `zz({...})` helper (field order matches the designer's positional array).
 - Coverage is pinned: `materials.test.ts` and `soundParams.test.ts` fail on missing material/mob rows, and routing is testable headlessly with the fake `SynthBackend` pattern in `audioDirector.test.ts`. Actual sound quality is a manual `bun run dev` pass.
 
