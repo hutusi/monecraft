@@ -17,7 +17,7 @@ import type { SaveData } from "@/lib/game/types";
  * server's mtime (see `pullCloudSaveIfNewer`).
  *
  * Wired into the shell: WorldSelect uploads an sp-cloud world (`pushSave`),
- * GameShell reconciles on open and on download (`pullCloudSaveIfNewer`), and
+ * cloudReconcile.ts settles which save opens (`pullCloudSaveIfNewer`), and
  * lib/game/play/persistence.ts pushes on autosave/quit for a
  * `WorldMeta.cloudId`-linked, signed-in world.
  */

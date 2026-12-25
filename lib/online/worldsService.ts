@@ -2,11 +2,11 @@ import { and, eq, getTableColumns, gt, isNull, lt, or, sql } from "drizzle-orm";
 import type { Db } from "@/db";
 import { schema } from "@/db";
 import { MAX_ONLINE_PROFILES, MAX_WORLDS_PER_PROFILE, WORLDGEN_VERSION } from "@/lib/game/config";
-import { isDifficulty } from "@/lib/game/difficulties";
-import { isGameMode } from "@/lib/game/gameModes";
+import { isDifficulty, type Difficulty } from "@/lib/game/difficulties";
+import { isGameMode, type GameMode } from "@/lib/game/gameModes";
 import { isSkinId } from "@/lib/game/playerSkins";
 import { MAX_PROFILE_NAME } from "@/lib/game/profiles";
-import { isWorldType } from "@/lib/world/worldTypes";
+import { isWorldType, type WorldType } from "@/lib/world/worldTypes";
 import { PROTOCOL_VERSION } from "@/lib/net/protocol";
 import { signTicket } from "@/lib/net/tickets";
 
@@ -39,9 +39,9 @@ export type WorldSummary = {
   name: string;
   kind: "sp-cloud" | "mp";
   seed: number;
-  worldType: string;
-  gameMode: string;
-  difficulty: string;
+  worldType: WorldType;
+  gameMode: GameMode;
+  difficulty: Difficulty;
   hardcore: boolean;
   worldgenVersion: number;
   role: "owner" | "member";
@@ -66,9 +66,10 @@ function toSummary(world: Omit<typeof schema.worlds.$inferSelect, "saveBlob">, r
     name: world.name,
     kind: world.kind,
     seed: world.seed,
-    worldType: world.worldType,
-    gameMode: world.gameMode,
-    difficulty: world.difficulty,
+    // Text columns: a value this build doesn't know plays as the plain one.
+    worldType: isWorldType(world.worldType) ? world.worldType : "default",
+    gameMode: isGameMode(world.gameMode) ? world.gameMode : "survival",
+    difficulty: isDifficulty(world.difficulty) ? world.difficulty : "normal",
     hardcore: world.hardcore,
     worldgenVersion: world.worldgenVersion,
     role,

@@ -192,7 +192,7 @@ state, and it shouldn't trust the row on the far side.
 - **On another device** — your `sp-cloud` saves you haven't downloaded yet
   appear under **Cloud Saves**; **Download** materializes a local world (linked
   by `cloudId`) and opens it, pulling the blob in.
-- **Open** — a cloud-linked world reconciles first (`pullCloudSaveIfNewer`):
+- **Open** — a cloud-linked world reconciles first (`reconcileCloudSave`):
   the remote is adopted only when it advanced past this device's sync cursor,
   so a world you played offline keeps its newer local progress instead of being
   overwritten by an older cloud copy. Reuses GameShell's "Opening…" gate.
@@ -209,7 +209,7 @@ game server hosts only the mp kind), and mints invite links (`/join/<token>`
 — the landing page previews the world's name, asks the visitor to sign in or
 register if they aren't, then accepts the membership; the world appears in
 their account's world list). Playing an **online** one runs
-`GameShell.playOnline`: `POST /api/worlds/:id/ticket` →
+`joinOnlineWorld`: `POST /api/worlds/:id/ticket` →
 `connectNetworkSession(gameServerUrl, ticket)` → mount the game on the
 session's replica engine. (A **singleplayer** world instead runs
 `GameShell.playCloud` — the cloud-save reconcile above and a full local

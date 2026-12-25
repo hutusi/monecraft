@@ -28,6 +28,7 @@ All notable changes to this project are documented in this file.
 - **The breath bar works in online worlds**: it never appeared, so you drowned without warning.
 - **Someone joining can't hide a raft from the others**: a raft placed in the same instant a friend joined stayed invisible to everyone else until it moved.
 - **A brief slowdown leaves nothing behind**: a raft placed while your connection was backed up stayed invisible, and an arrow that landed meanwhile stayed on screen.
+- **Load always goes back to your last save**: an autosave landing at the same moment could replace that save first, and Load then changed nothing.
 - **Joining the Nether with no saved position starts you in a cavern**: the spawn search meant for the overworld put you on top of the bedrock roof.
 - **A damaged save can't turn a normal world into a spectator-only one**: the "game over" mark now counts only in hardcore worlds, on every path that loads a player.
 - **Invite pages are readable again**: "You're invited to …" was black text on a nearly black page. Links that look like buttons are also centered and no longer underlined.

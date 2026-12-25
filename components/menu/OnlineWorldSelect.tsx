@@ -34,9 +34,9 @@ function difficultyLabel(id: Difficulty): string {
 function worldCardDetails(world: OnlineWorld): string {
   return (
     (world.hardcore ? " Hardcore ·" : "") +
-    (world.gameMode !== "survival" ? ` ${gameModeLabel(world.gameMode as GameMode)} ·` : "") +
-    (!world.hardcore && world.difficulty !== "normal" ? ` ${difficultyLabel(world.difficulty as Difficulty)} ·` : "") +
-    (world.worldType !== "default" ? ` ${worldTypeLabel(world.worldType as WorldType)} ·` : "") +
+    (world.gameMode !== "survival" ? ` ${gameModeLabel(world.gameMode)} ·` : "") +
+    (!world.hardcore && world.difficulty !== "normal" ? ` ${difficultyLabel(world.difficulty)} ·` : "") +
+    (world.worldType !== "default" ? ` ${worldTypeLabel(world.worldType)} ·` : "") +
     ` Seed ${world.seed}`
   );
 }
