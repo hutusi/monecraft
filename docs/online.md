@@ -275,17 +275,19 @@ HTTP call, so changing provider means changing that file.
 - **The token sits after the `#` in the link.** Browsers don't send that part to
   servers, so it stays out of access logs.
 - **At most `RESET_MAILS_PER_HOUR` (3) mails per account per hour**, counted in
-  the database. better-auth's own limit (3 requests a minute per address) lives
-  in one server's memory, which isn't enough on serverless. A refused or failed
-  mail deletes its token, so it doesn't count: nobody can lock the owner out by
-  asking over and over.
+  the database: each mail leaves a `reset-mail:<user id>` row in `verification`
+  for an hour, and requests for one account take turns. better-auth's own limit
+  (3 requests a minute per address) lives in one server's memory, which isn't
+  enough on serverless. Refused requests and failed mails don't count, so nobody
+  can lock the owner out by asking over and over.
 - **A finished reset ends every session and every other link** of that account.
 - **The mail never contains the player's name.** Addresses aren't verified at
   sign-up, so a stranger may have registered yours and picked the name.
 
-Outside production, mail is printed to the server's console. In production
-without `RESEND_API_KEY` and `MAIL_FROM`, the API answers
-`RESET_PASSWORD_DISABLED` and the form says reset isn't available. A player who
+With `RESEND_API_KEY` and `MAIL_FROM` set, mail is really sent, on a development
+machine too. Without both, a development server prints it to its console; in
+production the API answers `RESET_PASSWORD_DISABLED` and the form says reset
+isn't available. A player who
 signed up with an address they can't read has no way to reset.
 
 ## Environment & local development

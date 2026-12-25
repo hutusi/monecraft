@@ -1,5 +1,4 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
-import { eq } from "drizzle-orm";
 import { closeTestDb, createTestDb, type TestDb } from "@/db/testDb";
 import { schema } from "@/db";
 import type { Mail } from "./mail";
@@ -40,6 +39,7 @@ const ask = (email = EMAIL) => auth.api.requestPasswordReset({ body: { email } }
 const linkIn = (mail: Mail) => new URL(mail.text.match(/https?:\S+/)![0]);
 const tokenIn = (mail: Mail) => linkIn(mail).hash.slice(1);
 const reset = (token: string, newPassword = NEW) => auth.api.resetPassword({ body: { token, newPassword } });
+const tokens = async () => (await db.select().from(schema.verification)).filter((row) => row.identifier.startsWith("reset-password:"));
 const signIn = (password: string) => auth.api.signInEmail({ body: { email: EMAIL, password } });
 
 describe("password reset", () => {
@@ -98,13 +98,27 @@ describe("password reset", () => {
   test("nobody can flood an inbox, or lock its owner out by trying", async () => {
     for (let i = 0; i < RESET_MAILS_PER_HOUR + 4; i++) await ask();
     expect(mails).toHaveLength(RESET_MAILS_PER_HOUR);
-    // Refused requests leave nothing behind to count against the next hour.
-    expect(await db.select().from(schema.verification)).toHaveLength(RESET_MAILS_PER_HOUR);
+    // A refused request leaves no working token behind.
+    expect(await tokens()).toHaveLength(RESET_MAILS_PER_HOUR);
 
     // An hour later, mail goes out again.
-    await db.update(schema.verification).set({ createdAt: new Date(Date.now() - 61 * 60 * 1000) });
+    await db.update(schema.verification).set({ expiresAt: new Date(Date.now() - 60 * 1000) });
     await ask();
     expect(mails).toHaveLength(RESET_MAILS_PER_HOUR + 1);
+  });
+
+  test("the limit holds when requests arrive together", async () => {
+    await Promise.all(Array.from({ length: RESET_MAILS_PER_HOUR + 5 }, () => ask()));
+    expect(mails).toHaveLength(RESET_MAILS_PER_HOUR);
+    // Every link that was mailed works.
+    await reset(tokenIn(mails[RESET_MAILS_PER_HOUR - 1]));
+  });
+
+  test("a finished reset doesn't start the count again", async () => {
+    for (let i = 0; i < RESET_MAILS_PER_HOUR; i++) await ask();
+    await reset(tokenIn(mails[0]));
+    await ask();
+    expect(mails).toHaveLength(RESET_MAILS_PER_HOUR);
   });
 
   test("one player's requests don't use up another's", async () => {
@@ -127,6 +141,6 @@ describe("password reset", () => {
     const mute = createAuth(db as never, { baseURL: "https://play.example.com", secret: "test-secret-test-secret-test-secret" });
     const failure = await mute.api.requestPasswordReset({ body: { email: EMAIL } }).catch((error: { body?: { code?: string } }) => error);
     expect((failure as { body?: { code?: string } }).body?.code).toBe("RESET_PASSWORD_DISABLED");
-    expect(await db.select().from(schema.verification).where(eq(schema.verification.value, EMAIL))).toHaveLength(0);
+    expect(await db.select().from(schema.verification)).toHaveLength(0);
   });
 });
