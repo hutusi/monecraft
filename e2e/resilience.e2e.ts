@@ -1,6 +1,6 @@
-import type { Page } from "@playwright/test";
+import type { Page, WebSocket } from "@playwright/test";
 import { acquirePointerLock, calmDaytime, expect, test } from "./helpers";
-import { createOnlineProfile, signUp } from "./onlineHelpers";
+import { createOnlineProfile, signUp, waitForOnlineGame } from "./onlineHelpers";
 
 /** The seeded world's name (helpers.ts). */
 const WORLD = "Test World";
@@ -72,6 +72,40 @@ test.describe("when something goes wrong", () => {
     await page.evaluate(() => (window as unknown as { giveBack: () => void }).giveBack());
     await expect(notice).toBeHidden();
     await expect.poll(() => page.evaluate(() => window.__monecraft!.renderer.renderedTriangles())).toBeGreaterThan(0);
+  });
+
+  // The error panel stays up until the player reads it; everyone else in the
+  // world shouldn't have an empty shell standing around until then.
+  test("an online world is left as soon as the game can't go on, or can't start", async ({ page }) => {
+    const sockets: WebSocket[] = [];
+    page.on("websocket", (socket) => void (socket.url().endsWith("/ws") && sockets.push(socket)));
+    await page.goto("/");
+    await signUp(page, "Gone", `gone-${Date.now().toString(36)}@example.com`);
+    await createOnlineProfile(page, "Gone");
+    await page.getByTestId("new-online-world").click();
+    await page.getByLabel("World name").fill("Left Behind");
+    await page.getByRole("button", { name: "Create World" }).click();
+    await waitForOnlineGame(page);
+    expect(sockets.map((socket) => socket.isClosed())).toEqual([false]);
+
+    await page.evaluate(() => {
+      window.__monecraft!.renderer.render = () => {
+        throw new Error("broken on purpose");
+      };
+    });
+    await expect(page.getByRole("alert").filter({ hasText: "The game stopped unexpectedly" })).toBeVisible();
+    await expect.poll(() => sockets.map((socket) => socket.isClosed())).toEqual([true]);
+
+    await page.getByRole("button", { name: "Back to worlds" }).click();
+    await page.evaluate(() => {
+      const getContext = HTMLCanvasElement.prototype.getContext as (this: HTMLCanvasElement, type: string, ...rest: unknown[]) => unknown;
+      HTMLCanvasElement.prototype.getContext = function (this: HTMLCanvasElement, type: string, ...rest: unknown[]) {
+        return type.startsWith("webgl") ? null : getContext.call(this, type, ...rest);
+      } as typeof HTMLCanvasElement.prototype.getContext;
+    });
+    await page.getByTestId(/^online-world-/).click();
+    await expect(page.getByText("Could not start the 3D renderer")).toBeVisible({ timeout: 30000 });
+    await expect.poll(() => sockets.map((socket) => socket.isClosed())).toEqual([true, true]);
   });
 });
 

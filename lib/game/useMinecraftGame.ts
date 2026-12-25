@@ -652,7 +652,8 @@ export function useMinecraftGame(opts: UseMinecraftGameOptions) {
       // The session is NOT disposed here: GameShell owns it (it created it),
       // because online dimension travel remounts this hook around the SAME
       // live socket — disposing on unmount would kill the connection mid-swap.
-      // The shell disposes on quit/reload/delete instead.
+      // The shell disposes when the screen is left; MinecraftGame, when the
+      // game has stopped for good.
       delete window.__monecraft;
       rendererRef.current = null;
       minimap?.dispose();

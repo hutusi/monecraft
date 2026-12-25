@@ -134,6 +134,14 @@ export default function MinecraftGame({ world, profile, initialSave, online, onQ
     installUiTiles();
   }, []);
 
+  // A game that can't go on leaves the shared world at once, not when the player
+  // gets round to closing the message. Only for good: a remount (dimension
+  // travel) or a lost graphics context keeps the session.
+  const stopped = crash !== null || rendererError !== null;
+  useEffect(() => {
+    if (stopped) online?.dispose();
+  }, [stopped, online]);
+
   // While the advancements overlay is open the live stats keep accruing (play
   // time, distance), but the snapshot only changes on an unlock. Re-render on a
   // light interval *while open* so the Statistics tab stays current — without

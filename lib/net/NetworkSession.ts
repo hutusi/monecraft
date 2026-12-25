@@ -1073,6 +1073,7 @@ export async function connectNetworkSession(
     },
 
     dispose() {
+      if (disposed) return; // a crashed game, then its screen, both end it
       disposed = true;
       if (reconnectTimer) clearTimeout(reconnectTimer);
       sendLine.clear();
