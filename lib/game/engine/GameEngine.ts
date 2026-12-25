@@ -18,43 +18,21 @@ import {
   type WorldType
 } from "@/lib/world";
 import {
-  ANVIL_COMBINE_COST_LEVELS,
-  ANVIL_RENAME_COST_LEVELS,
-  ANVIL_REPAIR_COST_LEVELS,
   DAY_CYCLE_SECONDS,
   FLY_SPEED,
   GRAVITY,
   JUMP_VELOCITY,
-  ENCHANT_COST_LEVELS,
-  HOTBAR_SLOTS,
   MINE_REACH,
-  POISON_DURATION,
   POISON_FLOOR_HP,
   PLAYER_HALF_WIDTH,
   PLAYER_HEIGHT,
   RENDER_RADIUS,
-  ROTTEN_FLESH_POISON_CHANCE,
   SLEEP_FADE_SECONDS,
   SPRINT_SPEED,
   STUCK_RESET_SECONDS,
   WAKE_DAY_PHASE,
   WORLDGEN_VERSION
 } from "@/lib/game/config";
-import { createEmptySlot, ITEM_DEF_BY_ID, maxStackSizeForItem } from "@/lib/game/items";
-import {
-  canMaterialRepair,
-  combineSlots,
-  findSacrificeIndex,
-  isAnvilGear,
-  materialRepair,
-  repairMaterialFor,
-  sanitizeCustomName,
-  wouldCombineHelp
-} from "@/lib/game/anvil";
-import { canStripEnchantments, enchantRefund, stripEnchantments } from "@/lib/game/grindstone";
-import { RECIPES } from "@/lib/game/recipes";
-import { tradeProfession } from "@/lib/game/trades";
-import * as inv from "@/lib/game/inventory";
 import {
   applyWorldgenGuard,
   dimensionSectionOf,
@@ -87,16 +65,15 @@ import {
   serializeStats,
   serializeVehicles
 } from "@/lib/game/save";
-import { canEditBlocks, canInteract, isNoclip, type GameMode } from "@/lib/game/gameModes";
+import { canEditBlocks, isNoclip, type GameMode } from "@/lib/game/gameModes";
 import { type Difficulty } from "@/lib/game/difficulties";
 import { createNetherFloorYAt, createSurfaceYAt, findWorldSpawn, randomLandPointNear, type SurfaceYAtFn } from "@/lib/game/spawn";
-import type { DimensionId, DimensionSection, InventorySlot, SaveData, SavedPlayer } from "@/lib/game/types";
+import type { DimensionId, DimensionSection, SaveData, SavedPlayer } from "@/lib/game/types";
 import { createBlockChangeTracker, type DetailedEdit } from "./blockChanges";
-import { CONTAINER_SLOT_BASE, type Command } from "./commands";
+import { type Command } from "./commands";
 import {
   createWorldTimers,
   LOCAL_PLAYER_ID,
-  nextCameraMode,
   type FrameInput,
   type AttributedGameEvent,
   type GameEvent,
@@ -111,7 +88,6 @@ import {
   closePanels,
   createPlayerState,
   installPlayerAliases,
-  isUsingStation,
   mustGetPlayer,
   nearestPlayerTo,
   resolvePlayerMode
@@ -120,36 +96,26 @@ import { daylightAt, dimensionDaylightAt, tickDayNight } from "./systems/dayNigh
 import { tickWeather } from "./systems/weather";
 import { applyDamageWithArmor, applyNonLethalDamage, applyUnmitigatedDamage, tickRespawnTimer } from "./systems/playerLife";
 import { landingDamage, lookDirection, playerEye, tickPlayerMotion, type MoveTickResult } from "./systems/playerMotion";
-import { restoreHunger, tickHungerDrain, tickHealthRegen, tickLavaExposure, tickOxygen, tickStarvation, tickWaterExposure } from "./systems/playerStats";
-import { addEffect, clearEffects, hasEffect, jumpBoostBonus, speedMultiplier, strengthBonus, tickStatusEffects } from "./systems/statusEffects";
-import { spendXpLevels } from "./systems/xp";
-import { applyEnchant, canEnchant, knockbackBonus, lootingLevel, sharpnessBonus } from "@/lib/game/enchantments";
+import { tickHungerDrain, tickHealthRegen, tickLavaExposure, tickOxygen, tickStarvation, tickWaterExposure } from "./systems/playerStats";
+import { clearEffects, hasEffect, jumpBoostBonus, speedMultiplier, tickStatusEffects } from "./systems/statusEffects";
 import { placeSelectedBlock, resetMining, tickMining } from "./systems/mining";
-import {
-  INTERACTIVE_BLOCKS,
-  tryFeedAimedMob,
-  tryInteractBlock,
-  tryTameAimedMob,
-  tryToggleSitPet,
-  tryTradeAimedVillager,
-  tryUseHeldItem
-} from "./systems/interact";
-import { ensureArrivalPortal, tickPortalDwell, tryIgnitePortal } from "./systems/portal";
-import { isBow, tryAttackMob, tryFireBow, weaponDamage, weaponReach, type MobPositionOf } from "./systems/combat";
-import { tickThrownSpears, tryThrowSelectedSpear } from "./systems/spears";
-import { tickFishing, tryFish } from "./systems/fishing";
-import { restoreVehicle, tickCoastingMinecarts, tickVehicles, tryBoardAimedVehicle, tryPlaceVehicle } from "./systems/vehicles";
+import { INTERACTIVE_BLOCKS } from "./systems/interact";
+import { ensureArrivalPortal, tickPortalDwell } from "./systems/portal";
+import { type MobPositionOf } from "./systems/combat";
+import { tickThrownSpears } from "./systems/spears";
+import { tickFishing } from "./systems/fishing";
+import { restoreVehicle, tickCoastingMinecarts, tickVehicles } from "./systems/vehicles";
 import { tickMobs } from "./systems/mobAI";
 import { tickPrimedTnt } from "./systems/explosion";
 import { createRedstoneState, seedRedstoneCells, tickRedstone } from "./systems/redstone";
 import { tickProjectiles } from "./systems/projectileAI";
 import { tickRandomBlocks } from "./systems/randomTicks";
 import { tickBreeding } from "./systems/breeding";
-import { HudProjector, readDebugInfo, tickDebugInfo } from "./snapshot";
-import { trySummonBoss } from "./systems/boss";
+import { runCommand } from "./commandHandlers";
+import { HudProjector, tickDebugInfo } from "./snapshot";
 import { defeatMob, restorePersistedMobs } from "./systems/mobLifecycle";
-import { relocateToSafety, switchDifficulty, switchGameMode } from "./systems/modeSwitch";
-import { tickRaid, trySoundHorn } from "./systems/raid";
+import { relocateToSafety, switchDifficulty } from "./systems/modeSwitch";
+import { tickRaid } from "./systems/raid";
 import {
   assignVillagerProfessions,
   spawnInitialMobs,
@@ -781,309 +747,22 @@ export class GameEngine {
     const priorActor = this.actingPlayer;
     this.actingPlayer = player.id;
     try {
-      this.dispatchCommand(state, player, command, opts);
-    } finally {
-      this.actingPlayer = priorActor;
-    }
-  }
-
-  private dispatchCommand(state: GameState, player: PlayerState, command: Command, opts?: DispatchOptions): void {
-    switch (command.type) {
-      case "selectSlot": {
-        if (command.index >= 0 && command.index < Math.min(HOTBAR_SLOTS, player.inventory.length)) {
-          player.selectedSlot = command.index;
-        }
-        break;
-      }
-      case "toggleInventory": {
-        if (!canInteract(player.gameMode)) break; // Spectator has no inventory
-        if (player.inventoryOpen) {
-          closePanels(player); // leaving the panel closes the station, trades or chest behind it
-        } else {
-          player.inventoryOpen = true;
-          player.advancementsOpen = false; // the two full-screen overlays are mutually exclusive
-        }
-        break;
-      }
-      case "closePanels": {
-        closePanels(player);
-        break;
-      }
-      case "toggleAdvancements": {
-        // A read-only progression overlay — available in any mode (even Spectator).
-        player.advancementsOpen = !player.advancementsOpen;
-        if (player.advancementsOpen) closePanels(player); // mutually exclusive with the inventory panel
-        break;
-      }
-      case "craft": {
-        const recipe = RECIPES.find((entry) => entry.id === command.recipeId);
-        if (!recipe || player.isDead || !canInteract(player.gameMode)) break;
-        // Station recipes (e.g. furnace smelting) require that station to be open.
-        // The UI gates these too, but dispatch is the spoofable surface to guard.
-        if (recipe.station && recipe.station !== player.craftingStation) break;
-        // A villager trade additionally requires the open villager's profession —
-        // you can't craft a blacksmith trade while talking to a farmer.
-        if (recipe.station === "villager" && tradeProfession(recipe.id) !== player.activeVillagerProfession) break;
-        const next = inv.craft(player.inventory, recipe);
-        if (!next) break;
-        player.inventory = next;
-        // A broadly-useful craft signal: drives items_crafted + the craft/brew/trade
-        // advancements. Station recipes still emit `smelted` for the audio director.
-        this.emit({ type: "crafted", recipeId: recipe.id });
-        if (recipe.station) this.emit({ type: "smelted" });
-        break;
-      }
-      case "swapSlots": {
-        if (!canInteract(player.gameMode)) break;
-        player.inventory = inv.swapSlots(player.inventory, command.from, command.to) ?? player.inventory;
-        break;
-      }
-      case "moveStack": {
-        if (!canInteract(player.gameMode)) break;
-        this.applyMoveStack(player, command.from, command.to);
-        break;
-      }
-      case "toggleEquipArmor": {
-        if (!canInteract(player.gameMode)) break;
-        const equip = inv.toggleEquipArmor(player.inventory, player.equippedArmor, command.index);
-        if (equip) {
-          player.inventory = equip.slots;
-          player.equippedArmor = equip.equipped;
-        }
-        break;
-      }
-      case "unequipArmor": {
-        if (!canInteract(player.gameMode)) break;
-        const unequip = inv.unequipArmor(player.inventory, player.equippedArmor, command.slot);
-        if (unequip) {
-          player.inventory = unequip.slots;
-          player.equippedArmor = unequip.equipped;
-        }
-        break;
-      }
-      case "eatFood": {
-        if (!canAct(state, player)) break;
-        const slot = player.inventory[player.selectedSlot];
-        if (!slot?.id || slot.kind !== "food" || !slot.hunger || slot.count <= 0) break;
-        const next = inv.adjustSlotCount(player.inventory, slot.id, -1, player.selectedSlot);
-        if (!next) break;
-        player.inventory = next;
-        player.hunger = restoreHunger(player.hunger, slot.hunger);
-        // Rotten flesh sometimes poisons — a never-lethal nibble of risk on the
-        // most desperate food. Uses the injected rng so the roll is deterministic.
-        if (slot.id === "rotten_flesh" && this.rng() < ROTTEN_FLESH_POISON_CHANCE) {
-          addEffect(player, "poison", POISON_DURATION);
-        }
-        this.emit({ type: "ateFood" });
-        break;
-      }
-      case "drinkPotion": {
-        if (!canAct(state, player)) break;
-        const slot = player.inventory[player.selectedSlot];
-        if (!slot?.id || !slot.effect || slot.count <= 0) break;
-        const next = inv.adjustSlotCount(player.inventory, slot.id, -1, player.selectedSlot);
-        if (!next) break;
-        player.inventory = next;
-        addEffect(player, slot.effect.id, slot.effect.durationSeconds);
-        this.emit({ type: "drankPotion" });
-        break;
-      }
-      case "enchant": {
-        // Only at an open enchanting table; applies to the selected item instance.
-        if (!isUsingStation(player, "enchanting")) break;
-        const slot = player.inventory[player.selectedSlot];
-        if (!canEnchant(slot, command.enchant)) break;
-        if (!spendXpLevels(player, ENCHANT_COST_LEVELS)) break; // too few levels
-        const next = [...player.inventory];
-        next[player.selectedSlot] = applyEnchant(slot, command.enchant);
-        player.inventory = next;
-        this.emit({ type: "enchanted", enchant: command.enchant });
-        break;
-      }
-      case "anvilCombine": {
-        // Combine a duplicate of the selected gear into it: repair + merge enchants.
-        if (!isUsingStation(player, "anvil")) break;
-        const i = player.selectedSlot;
-        const target = player.inventory[i];
-        if (!isAnvilGear(target)) break;
-        const sacrifice = findSacrificeIndex(player.inventory, i);
-        if (sacrifice < 0 || !wouldCombineHelp(target, player.inventory[sacrifice])) break;
-        if (!spendXpLevels(player, ANVIL_COMBINE_COST_LEVELS)) break;
-        const next = [...player.inventory];
-        next[i] = combineSlots(target, player.inventory[sacrifice]);
-        next[sacrifice] = createEmptySlot();
-        player.inventory = next;
-        this.emit({ type: "anvilCombined" });
-        break;
-      }
-      case "anvilRepair": {
-        // Repair the selected gear by consuming one unit of its tier material.
-        if (!isUsingStation(player, "anvil")) break;
-        const i = player.selectedSlot;
-        const target = player.inventory[i];
-        if (!canMaterialRepair(target, player.inventory)) break;
-        const material = repairMaterialFor(target)!;
-        if (!spendXpLevels(player, ANVIL_REPAIR_COST_LEVELS)) break;
-        const consumed = inv.adjustSlotCount(player.inventory, material, -1);
-        if (!consumed) break; // belt-and-braces: canMaterialRepair already verified stock
-        consumed[i] = materialRepair(target);
-        player.inventory = consumed;
-        this.emit({ type: "anvilRepaired" });
-        break;
-      }
-      case "anvilRename": {
-        // Rename the selected durable item (or clear the name with "").
-        if (!isUsingStation(player, "anvil")) break;
-        const slot = player.inventory[player.selectedSlot];
-        if (!isAnvilGear(slot)) break;
-        const name = sanitizeCustomName(command.name);
-        if ((slot.customName ?? "") === name) break; // no-op: nothing to charge for
-        if (!spendXpLevels(player, ANVIL_RENAME_COST_LEVELS)) break;
-        const next = [...player.inventory];
-        next[player.selectedSlot] = { ...slot, customName: name || undefined };
-        player.inventory = next;
-        this.emit({ type: "anvilRenamed" });
-        break;
-      }
-      case "grindstoneStrip": {
-        // Strip the selected gear's enchantments, refunding XP for them.
-        if (!isUsingStation(player, "grindstone")) break;
-        const slot = player.inventory[player.selectedSlot];
-        if (!canStripEnchantments(slot)) break;
-        player.xp += enchantRefund(slot);
-        const next = [...player.inventory];
-        next[player.selectedSlot] = stripEnchantments(slot);
-        player.inventory = next;
-        this.emit({ type: "grindstoneStripped" });
-        break;
-      }
-      case "placeBlock": {
-        if (!canAct(state, player)) break;
-        // Spears consume the right-click/E action before all world interaction.
-        if (tryThrowSelectedSpear(state, player, this.emit, this.rng)) break;
-        // Right-click precedence: feed an aimed animal, then interact with the
-        // aimed block (bed, furnace), then use the held item (hoe, seeds); only
-        // place a block if none of those consumed the click.
-        // Companions: a treat tames a wild wolf/cat; otherwise toggling sit on your
-        // own pet. Both run before feeding so the bone/fish tames rather than feeds.
-        if (tryTameAimedMob(state, player, this.emit, this.rng)) break;
-        if (tryFeedAimedMob(state, player, this.emit)) break;
-        if (tryToggleSitPet(state, player, this.emit)) break;
-        if (tryTradeAimedVillager(state, player, this.emit)) break;
-        // Boarding runs everywhere the switch runs: single-player, and on the
-        // authoritative server (the right-click arrives as a networked placeBlock
-        // cmd). While mounted the server owns the rider's position and streams it
-        // via the SelfDelta — the replica never dispatches placeBlock locally
-        // (routeDispatch sends it up), so no client-owned pose fights it.
-        if (tryBoardAimedVehicle(state, player, this.emit)) break;
-        if (tryInteractBlock(state, player, this.emit)) break;
-        if (trySummonBoss(state, player, this.emit, this.rng, this.surfaceYAt)) break;
-        if (trySoundHorn(state, player, this.emit)) break;
-        if (tryFish(state, player, this.emit, this.rng)) break;
-        if (tryPlaceVehicle(state, player, this.emit)) break;
-        // Portal ignition is single-player only for now: a replica routes this
-        // cmd to the server, whose engine (authority "server") denies with the
-        // "online" reason — the event replicates back and the shell explains.
-        if (tryIgnitePortal(state, player, this.emit, this.portalsEnabled, this.rng)) break;
-        if (tryUseHeldItem(state, player, this.emit, this.rng)) break;
-        placeSelectedBlock(state, player, this.emit);
-        break;
-      }
-      case "attack": {
-        if (!canAct(state, player)) break;
-        this.emit({ type: "attackSwung" });
-        // A held bow fires arrows instead of meleeing; tryFireBow no-ops on
-        // cooldown or with no arrows, but the swing animation still plays.
-        if (isBow(player.inventory[player.selectedSlot])) {
-          tryFireBow(state, player, this.emit, this.rng);
-          break;
-        }
-        const heldWeapon = player.inventory[player.selectedSlot];
-        const hitKind = tryAttackMob(
+      runCommand(
+        {
           state,
           player,
-          weaponDamage(player) + strengthBonus(player) + sharpnessBonus(heldWeapon),
-          this.removeMobAt,
-          weaponReach(player),
-          knockbackBonus(heldWeapon),
-          lootingLevel(heldWeapon),
-          opts?.mobPosOf
-        );
-        if (hitKind) {
-          this.emit({ type: "mobHit", kind: hitKind });
-          player.inventory = inv.consumeToolDurability(player.inventory, player.selectedSlot, 1, this.rng) ?? player.inventory;
-          resetMining(player);
-        }
-        break;
-      }
-      case "toggleFlight": {
-        // Creative only — Spectator is permanently airborne, survival can't fly.
-        if (player.gameMode !== "creative" || player.isDead || player.inventoryOpen) break;
-        player.isFlying = !player.isFlying;
-        break;
-      }
-      case "creativeGiveItem": {
-        // Pulls a full stack from the creative palette into the inventory
-        // (lowest empty slot first, so it lands on the hotbar). Creative only.
-        if (player.gameMode !== "creative" || !ITEM_DEF_BY_ID[command.itemId]) break;
-        player.inventory = inv.adjustSlotCount(player.inventory, command.itemId, maxStackSizeForItem(command.itemId), player.selectedSlot) ?? player.inventory;
-        break;
-      }
-      case "setGameMode": {
-        switchGameMode(state, player, command.mode, this.surfaceYAt);
-        break;
-      }
-      case "setDifficulty": {
-        switchDifficulty(state, command.difficulty);
-        break;
-      }
-      case "unstuck": {
-        if (player.isDead) break;
-        relocateToSafety(state, player, this.surfaceYAt);
-        break;
-      }
-      case "pause": {
-        // A shared world never pauses: on a server the pause menu is a purely
-        // client-side overlay, so the command is ignored outright.
-        if (this.authority === "server") break;
-        // The inventory panel, death screen, and victory screen own their
-        // lock-loss; only plain gameplay lock-loss (or an explicit Escape) opens
-        // the pause menu. Sleeping is a brief, atomic freeze — pausing mid-fade
-        // would stall the sleep timer (step early-returns on paused before sleep).
-        if (player.inventoryOpen || player.advancementsOpen || player.isDead || state.sleepTimer > 0 || state.victory || player.gameOver) break;
-        state.paused = true;
-        closePanels(player);
-        break;
-      }
-      case "resume": {
-        state.paused = false;
-        break;
-      }
-      case "toggleDebug": {
-        state.debugOpen = !state.debugOpen;
-        state.debugInfo = state.debugOpen ? readDebugInfo(state) : null;
-        break;
-      }
-      case "toggleCameraView": {
-        // Render-only, so it works even while dead or paused (like Minecraft F5).
-        state.cameraMode = nextCameraMode(state.cameraMode);
-        break;
-      }
-      case "respawn": {
-        // Skip the rest of the countdown; the next step performs the respawn.
-        if (player.isDead) player.respawnTimer = 0;
-        break;
-      }
-      case "dismissVictory": {
-        state.victory = false;
-        break;
-      }
-      case "wakeUp": {
-        // Out of bed before the fade started (multiplayer: stop waiting on the
-        // others). Once the fade runs (sleepTimer > 0) the skip is committed.
-        if (state.sleepTimer <= 0) player.sleeping = false;
-        break;
-      }
+          emit: this.emit,
+          rng: this.rng,
+          surfaceYAt: this.surfaceYAt,
+          removeMobAt: this.removeMobAt,
+          authority: this.authority,
+          portalsEnabled: this.portalsEnabled,
+          mobPosOf: opts?.mobPosOf
+        },
+        command
+      );
+    } finally {
+      this.actingPlayer = priorActor;
     }
     this.refreshSnapshot();
   }
@@ -1394,38 +1073,6 @@ export class GameEngine {
       actor.advancements.add(id);
       this.emit({ type: "advancementUnlocked", id, name: ADVANCEMENTS_BY_ID[id].title, playerId: actor.id }, actor.id);
     }
-  }
-
-  /**
-   * Moves a slot between the player inventory and the open chest. Indices at or
-   * above CONTAINER_SLOT_BASE address the container; below it, the inventory.
-   * Writes back whichever of the two arrays the move touched.
-   */
-  private applyMoveStack(player: PlayerState, from: number, to: number): void {
-    const state = this.state;
-    const openIndex = player.openContainerIndex;
-    const container = openIndex !== null ? state.containers.get(openIndex) : undefined;
-    const resolve = (index: number): { arr: InventorySlot[]; local: number } | null => {
-      if (index >= CONTAINER_SLOT_BASE) return container ? { arr: container, local: index - CONTAINER_SLOT_BASE } : null;
-      return { arr: player.inventory, local: index };
-    };
-    const a = resolve(from);
-    const b = resolve(to);
-    if (!a || !b) return;
-    const moved = inv.moveStack(a.arr, a.local, b.arr, b.local);
-    if (!moved) return;
-
-    // Resolve each side's destination BEFORE writing: the first write reassigns
-    // player.inventory, which would make a later `arr === player.inventory` check
-    // stale and misroute an inventory↔inventory move into the open chest.
-    const aIsInventory = a.arr === player.inventory;
-    const bIsInventory = b.arr === player.inventory;
-    const writeBack = (isInventory: boolean, next: InventorySlot[]): void => {
-      if (isInventory) player.inventory = next;
-      else if (openIndex !== null) state.containers.set(openIndex, next);
-    };
-    writeBack(aIsInventory, moved.a);
-    writeBack(bIsInventory, moved.b);
   }
 
   /** Armor-mitigated combat damage to a specific player (mob melee/arrows, explosions). */
