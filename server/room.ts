@@ -196,7 +196,7 @@ export class Room {
   /** The in-flight store, and whether one more is owed after it. See persist(). */
   private storing: Promise<void> | null = null;
   private storeAgain = false;
-  /** A store was refused while ticks were failing: made up for after the next good one. */
+  /** A store is due — the interval came round, or one was refused while ticks failed: the next good tick starts it. */
   private storeOwed = false;
   /**
    * The nether's world half from an evicted shard, re-emitted by composeSave
@@ -441,8 +441,6 @@ export class Room {
     if (this.failedTicks >= MAX_FAILED_TICKS) return; // already faulted; a catch-up burst may still be draining
     try {
       this.tick(dt);
-      this.failedTicks = 0;
-      if (this.storeOwed) this.persistInBackground();
     } catch (error) {
       this.failedTicks += 1;
       if (this.failedTicks === 1) console.error(`room ${this.worldId} tick ${this.tickCount} failed:`, error);
@@ -785,7 +783,26 @@ export class Room {
     return this.storing;
   }
 
-  private persistInBackground(): void {
+  /**
+   * Ends every good tick: the interval store, or one refused while ticks failed.
+   *
+   * An OCCUPIED room persists on the interval whatever the dirty flag says. The
+   * flag is set by exactly five things (travel, shard evict, join, leave, and
+   * block-edit events) — while a live session also moves inventory, health,
+   * hunger, effects, XP, statistics, advancements, mobs, containers and
+   * position, none of which mark anything. A crash could therefore drop a long
+   * stretch of progress that involved no block edit. Chasing every mutation site
+   * is a list to keep in sync forever and one omission is a silent loss, so
+   * presence is the trigger and the flag only decides whether an EMPTY room
+   * still owes a write (block edits then everyone left).
+   */
+  private storeIfOwed(): void {
+    if (!this.storeOwed) return;
+    this.storeOwed = false; // handed over; storeOnce owes it again if it is refused
+    if (this.clients.size === 0 && !this.dirtySinceStore) return;
+    // Report, don't drop: occupied rooms persist EVERY interval, so a DB outage
+    // would otherwise emit an unhandled rejection each minute on the shared
+    // process. storeOnce already re-marked the room dirty for the next retry.
     void this.persist().catch((err) => console.error(`room ${this.worldId} persist failed:`, err));
   }
 
@@ -794,12 +811,12 @@ export class Room {
    * state may be half-way through a change, and storing that would replace a
    * save known to be good. Retiring the room only comes 20 ticks in, long enough
    * for a queued store or a shutdown to slip through. A refused store is owed,
-   * not dropped: the interval one runs inside a tick, so in a world where every
-   * other tick fails it would be refused each time.
+   * not dropped: the next good tick makes up for it.
    */
   private refuseWhileFailing(): void {
     if (this.failedTicks === 0) return;
     this.storeOwed = true;
+    this.dirtySinceStore = true; // someone asked for it, so an empty room owes it too
     throw new Error("the simulation is failing; keeping the last save");
   }
 
@@ -830,6 +847,9 @@ export class Room {
   private tick(dt: number): void {
     const started = this.now();
     this.tickCount += 1;
+    // Noted before anything can throw: decided at the end of the tick, a failure
+    // on exactly this one would skip the save for another minute.
+    if (this.tickCount % PERSIST_INTERVAL_TICKS === 0) this.storeOwed = true;
     if (this.tickCount % 20 === 0) {
       for (const conn of this.clients.values()) conn.budget = { cmd: 0, chat: 0, attack: 0, resync: 0 };
     }
@@ -936,22 +956,9 @@ export class Room {
         this.broadcastToDimension(shard.dimension, { t: "mobsKeyframe", n: this.tickCount, mobs: this.collectMobPoses(shard, true) });
       }
     }
-    // An OCCUPIED room persists on the interval whatever the dirty flag says.
-    // The flag is set by exactly five things (travel, shard evict, join, leave,
-    // and block-edit events) — while a live session also moves inventory,
-    // health, hunger, effects, XP, statistics, advancements, mobs, containers
-    // and position, none of which mark anything. A crash could therefore drop a
-    // long stretch of progress that involved no block edit. Chasing every
-    // mutation site is a list to keep in sync forever and one omission is a
-    // silent loss, so presence is the trigger and the flag only decides whether
-    // an EMPTY room still owes a write (block edits then everyone left).
-    if (this.tickCount % PERSIST_INTERVAL_TICKS === 0 && (this.clients.size > 0 || this.dirtySinceStore)) {
-      // Report, don't drop: occupied rooms persist EVERY interval, so a DB outage
-      // would otherwise emit an unhandled rejection each minute on the shared
-      // process. storeOnce already re-marked the room dirty for the next retry.
-      this.persistInBackground();
-    }
     this.sweepNetherShard();
+    this.failedTicks = 0; // everything that can throw is behind us
+    this.storeIfOwed();
     this.slowestTickMs = Math.max(this.slowestTickMs * 0.99, this.now() - started);
   }
 

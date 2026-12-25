@@ -205,6 +205,36 @@ describe("room lifecycle", () => {
     }
   });
 
+  test.each([
+    ["exactly the autosave ticks", (tick: number) => tick % 1200 === 0],
+    ["every even tick", (tick: number) => tick % 2 === 0],
+    ["every odd tick", (tick: number) => tick % 2 === 1]
+  ])(
+    "autosaves survive failures on %s",
+    async (_name, fails) => {
+      const { room, persistence } = await makeRoom("w-pattern");
+      const inner = room as unknown as { tickCount: number; guardedTick(dt: number, onFault: () => void): void };
+      let stores = 0;
+      persistence.storeWorld = async () => void (stores += 1);
+      room.engine.step = () => {
+        if (fails(inner.tickCount)) throw new Error("hiccup");
+      };
+      const logged = spyOn(console, "error").mockImplementation(() => {});
+      try {
+        await room.join(claimsFor("alice", "w-pattern"), fakeSink());
+        for (const interval of [1200, 2400]) {
+          inner.tickCount = interval - 3;
+          for (let i = 0; i < 6; i += 1) inner.guardedTick(0.05, () => {});
+          await Bun.sleep(5);
+          expect(stores).toBe(interval / 1200); // once each, however it had to wait
+        }
+      } finally {
+        logged.mockRestore();
+      }
+    },
+    120_000
+  );
+
   test("tick events carry the acting player's id (echo dedup relies on it)", async () => {
     const { room } = await makeRoom();
     const a = fakeSink();
@@ -989,7 +1019,7 @@ describe("dimension shards (the nether online)", () => {
     expect(room.engine.state.blockChanges.changes().length).toBe(overworldChangesBefore); // reused, not rebuilt
     const homeFeet = aliceHome.position;
     expect(room.engine.state.world.get(Math.floor(homeFeet.x), Math.floor(homeFeet.y), Math.floor(homeFeet.z))).toBe(91);
-  }, 120_000);
+  });
 
   test("persistence composes both halves; leaving in the nether rejoins there", async () => {
     const { room, persistence } = await makeRoom();
@@ -1017,7 +1047,7 @@ describe("dimension shards (the nether online)", () => {
     await room.join(claimsFor("alice", "w1", "owner"), a2);
     expect(a2.messagesOf("welcome")[0]?.dimension).toBe("nether");
     expect(nether.engine.state.players.has("alice")).toBe(true);
-  }, 120_000);
+  });
 
   test("an empty nether shard is persisted and dropped after the linger window, then reboots with its builds intact", async () => {
     const persistence = createMemoryPersistence();

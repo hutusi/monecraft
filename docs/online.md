@@ -343,8 +343,9 @@ closed`). An error while joining or handling a frame is logged and closes that
   works again: the state may be half-way through a change, and the save it would
   replace is known to be good. That holds for queued stores and for `shutdown()`
   too, which first tries one more tick so that a passing error doesn't cost
-  everyone the last minute. A refused store is owed and made up for after the
-  next good tick. After `MAX_FAILED_TICKS` in a row
+  everyone the last minute. A refused store is owed, and so is an interval store
+  whose own tick failed (it is noted before anything can throw): the next good
+  tick makes up for it. After `MAX_FAILED_TICKS` in a row
   the registry **retires** the room: closed with `4006` and deliberately not
   persisted, so the next join loads the last good save (≤60 s old) rather than
   the state that broke it. If that save is still being written, the join waits
