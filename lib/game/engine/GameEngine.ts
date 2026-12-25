@@ -21,7 +21,6 @@ import {
   ANVIL_COMBINE_COST_LEVELS,
   ANVIL_RENAME_COST_LEVELS,
   ANVIL_REPAIR_COST_LEVELS,
-  BOSS_HP,
   DAY_CYCLE_SECONDS,
   FLY_SPEED,
   GRAVITY,
@@ -44,7 +43,6 @@ import {
   WAKE_DAY_PHASE,
   WORLDGEN_VERSION
 } from "@/lib/game/config";
-import { bossTracking, trackTarget, type BossTracking } from "@/lib/game/bossTracking";
 import { createEmptySlot, ITEM_DEF_BY_ID, maxStackSizeForItem } from "@/lib/game/items";
 import {
   canMaterialRepair,
@@ -126,8 +124,8 @@ import { tickWeather } from "./systems/weather";
 import { applyDamageWithArmor, applyNonLethalDamage, applyUnmitigatedDamage, tickRespawnTimer } from "./systems/playerLife";
 import { landingDamage, lookDirection, playerEye, tickPlayerMotion, type MoveTickResult } from "./systems/playerMotion";
 import { restoreHunger, tickHungerDrain, tickHealthRegen, tickLavaExposure, tickOxygen, tickStarvation, tickWaterExposure } from "./systems/playerStats";
-import { addEffect, clearEffects, EFFECT_ORDER, hasEffect, jumpBoostBonus, speedMultiplier, strengthBonus, tickStatusEffects } from "./systems/statusEffects";
-import { spendXpLevels, xpLevel, xpProgress } from "./systems/xp";
+import { addEffect, clearEffects, hasEffect, jumpBoostBonus, speedMultiplier, strengthBonus, tickStatusEffects } from "./systems/statusEffects";
+import { spendXpLevels } from "./systems/xp";
 import { applyEnchant, canEnchant, knockbackBonus, lootingLevel, sharpnessBonus } from "@/lib/game/enchantments";
 import { placeSelectedBlock, resetMining, tickMining } from "./systems/mining";
 import {
@@ -150,6 +148,7 @@ import { createRedstoneState, seedRedstoneCells, tickRedstone } from "./systems/
 import { tickProjectiles } from "./systems/projectileAI";
 import { tickRandomBlocks } from "./systems/randomTicks";
 import { tickBreeding } from "./systems/breeding";
+import { HudProjector, readDebugInfo, tickDebugInfo } from "./snapshot";
 import { trySummonBoss } from "./systems/boss";
 import { defeatMob, despawnHostiles, restorePersistedMobs } from "./systems/mobLifecycle";
 import { tickRaid, trySoundHorn } from "./systems/raid";
@@ -268,15 +267,7 @@ export class GameEngine {
    */
   private actingPlayer: PlayerId | undefined = undefined;
   private snapshot: GameSnapshot;
-  // Navigation values are rounded, so the ref-equality snapshot diff updates
-  // the HUD responsively without forcing a React render for sub-block movement.
-  private lastBoss: ({ hpPercent: number } & BossTracking) | null = null;
-  private lastTreasure: BossTracking | null = null;
-  // The effects HUD projection is rebuilt only when its content (ids / rounded
-  // seconds) changes, so the snapshot ref stays stable frame-to-frame and the
-  // countdown re-renders at most ~once per second instead of every frame.
-  private lastEffectsKey = "";
-  private lastEffects: GameSnapshot["activeEffects"] = [];
+  private readonly hud = new HudProjector();
 
   constructor(options: GameEngineOptions = {}) {
     // The worldgen staleness guard runs before anything reads the save: a save
@@ -484,7 +475,7 @@ export class GameEngine {
     // false) starts with zero players — either way building one here would
     // dereference the missing primary player's aliases. The replica gets its
     // real snapshot the moment addPlayer seats the primary.
-    this.snapshot = this.headless || !this.state.players.has(this.state.primaryPlayerId) ? ({} as GameSnapshot) : this.buildSnapshot();
+    this.snapshot = this.headless || !this.state.players.has(this.state.primaryPlayerId) ? ({} as GameSnapshot) : this.hud.project(this.state, this);
   }
 
   /**
@@ -613,7 +604,7 @@ export class GameEngine {
       if (state.sleepTimer > 0) state.sleepTimer = Math.max(0, state.sleepTimer - dt);
       tickDayNight(state, dt);
       tickWeather(state);
-      this.tickDebugInfo(dt);
+      tickDebugInfo(state, dt);
       this.refreshSnapshot();
       return;
     }
@@ -677,7 +668,7 @@ export class GameEngine {
     tickThrownSpears(state, dt, this.removeMobAt, this.emit);
     tickBreeding(state, dt, this.rng, this.surfaceYAt, this.emit);
     tickRaid(state, dt, { surfaceYAt: this.surfaceYAt, rng: this.rng, emit: this.emit });
-    this.tickDebugInfo(dt);
+    tickDebugInfo(state, dt);
 
     this.refreshSnapshot();
   }
@@ -1072,7 +1063,7 @@ export class GameEngine {
       }
       case "toggleDebug": {
         state.debugOpen = !state.debugOpen;
-        state.debugInfo = state.debugOpen ? this.currentDebugInfo() : null;
+        state.debugInfo = state.debugOpen ? readDebugInfo(state) : null;
         break;
       }
       case "toggleCameraView": {
@@ -1132,7 +1123,7 @@ export class GameEngine {
     state.players.set(spec.id, player);
     // A replica boots playerless with a stub snapshot; the primary taking
     // their seat is when a real one first becomes buildable.
-    if (!this.headless && spec.id === state.primaryPlayerId) this.snapshot = this.buildSnapshot();
+    if (!this.headless && spec.id === state.primaryPlayerId) this.snapshot = this.hud.project(this.state, this);
     this.emit({ type: "playerJoined", playerId: spec.id });
     return player;
   }
@@ -1604,146 +1595,11 @@ export class GameEngine {
     this.emit({ type: "wokeUp" });
   }
 
-  /** Refreshes the F3 readout at ~4 Hz so React is not re-rendered every frame. */
-  private tickDebugInfo(dt: number): void {
-    const state = this.state;
-    if (!state.debugOpen) return;
-    state.timers.debugHudTimer += dt;
-    if (state.timers.debugHudTimer < 0.25) return;
-    state.timers.debugHudTimer = 0;
-    state.debugInfo = this.currentDebugInfo();
-  }
-
-  private currentDebugInfo() {
-    const { player, daylight } = this.state;
-    return {
-      x: Math.round(player.position.x * 10) / 10,
-      y: Math.round(player.position.y * 10) / 10,
-      z: Math.round(player.position.z * 10) / 10,
-      daylight: Math.round(daylight * 100) / 100
-    };
-  }
-
-  /** Boss HUD data as a ref-stable object, rebuilt only when a visible rounded value moves. */
-  private bossSnapshot(): ({ hpPercent: number } & BossTracking) | null {
-    const bossMob = this.state.mobs.find((mob) => mob.kind === "boss");
-    if (!bossMob) {
-      if (this.lastBoss !== null) this.lastBoss = null;
-      return null;
-    }
-    const percent = Math.max(0, Math.min(1, Math.round((bossMob.hp / BOSS_HP) * 100) / 100));
-    const tracking = bossTracking(this.state.player, bossMob);
-    if (
-      !this.lastBoss ||
-      percent !== this.lastBoss.hpPercent ||
-      tracking.bearingDegrees !== this.lastBoss.bearingDegrees ||
-      tracking.distanceBlocks !== this.lastBoss.distanceBlocks
-    ) {
-      this.lastBoss = { hpPercent: percent, ...tracking };
-    }
-    return this.lastBoss;
-  }
-
-  /**
-   * Treasure-compass HUD data as a ref-stable object, rebuilt only when a
-   * rounded value moves. Non-null only while the selected hotbar item is a
-   * treasure map and an unlooted buried chest remains; the target is always the
-   * nearest unlooted site, so digging one up retargets the compass for free.
-   */
-  private treasureSnapshot(): BossTracking | null {
-    const state = this.state;
-    if (state.inventory[state.selectedSlot]?.id !== "treasure_map") {
-      if (this.lastTreasure !== null) this.lastTreasure = null;
-      return null;
-    }
-    let best: { x: number; z: number } | null = null;
-    let bestSq = Infinity;
-    for (const site of state.treasureSites) {
-      if (state.lootedWorldgenChests.has(site.index)) continue;
-      const dx = site.x - state.player.position.x;
-      const dz = site.z - state.player.position.z;
-      const d = dx * dx + dz * dz;
-      if (d < bestSq) {
-        bestSq = d;
-        best = site;
-      }
-    }
-    if (!best) {
-      if (this.lastTreasure !== null) this.lastTreasure = null;
-      return null;
-    }
-    const tracking = trackTarget(state.player, best.x + 0.5, best.z + 0.5);
-    if (!this.lastTreasure || tracking.bearingDegrees !== this.lastTreasure.bearingDegrees || tracking.distanceBlocks !== this.lastTreasure.distanceBlocks) {
-      this.lastTreasure = tracking;
-    }
-    return this.lastTreasure;
-  }
-
-  /**
-   * Active effects as a ref-stable array, rebuilt only when the visible content
-   * (ids or rounded seconds) changes — `Math.ceil(remaining)` only moves on
-   * integer-second boundaries, so the HUD countdown re-renders ~1 Hz, not 60 Hz.
-   */
-  private effectsProjection(): GameSnapshot["activeEffects"] {
-    const next: GameSnapshot["activeEffects"] = [];
-    for (const id of EFFECT_ORDER) {
-      const remaining = this.state.effects.get(id);
-      if (remaining && remaining > 0) next.push({ id, seconds: Math.ceil(remaining) });
-    }
-    const key = next.map((entry) => `${entry.id}:${entry.seconds}`).join(",");
-    if (key !== this.lastEffectsKey) {
-      this.lastEffectsKey = key;
-      this.lastEffects = next;
-    }
-    return this.lastEffects;
-  }
-
-  private buildSnapshot(): GameSnapshot {
-    const state = this.state;
-    return {
-      api: this,
-      inventory: state.inventory,
-      equippedArmor: state.equippedArmor,
-      selectedSlot: state.selectedSlot,
-      gameMode: state.gameMode,
-      difficulty: state.difficulty,
-      hardcore: state.hardcore,
-      gameOver: state.gameOver,
-      isFlying: state.isFlying,
-      hearts: state.hearts,
-      hunger: state.hunger,
-      oxygen: state.oxygen,
-      daylightPercent: state.daylightPercent,
-      passiveCount: state.mobs.reduce((acc, mob) => acc + (mob.hostile ? 0 : 1), 0),
-      hostileCount: state.mobs.reduce((acc, mob) => acc + (mob.hostile ? 1 : 0), 0),
-      respawnSeconds: state.isDead ? Math.max(0, Math.ceil(state.respawnTimer)) : 0,
-      inventoryOpen: state.inventoryOpen,
-      advancementsOpen: state.advancementsOpen,
-      advancementsUnlocked: state.advancements.size,
-      paused: state.paused,
-      debugOpen: state.debugOpen,
-      debug: state.debugInfo,
-      cameraMode: state.cameraMode,
-      armorPoints: inv.equippedDefense(state.equippedArmor),
-      capsActive: state.capsActive,
-      sleeping: state.sleepTimer > 0,
-      craftingStation: state.craftingStation,
-      activeVillagerProfession: state.activeVillagerProfession,
-      container: state.openContainerIndex !== null ? (state.containers.get(state.openContainerIndex) ?? null) : null,
-      boss: this.bossSnapshot(),
-      treasure: this.treasureSnapshot(),
-      victory: state.victory,
-      activeEffects: this.effectsProjection(),
-      xpLevel: xpLevel(state.xp),
-      xpProgress: xpProgress(state.xp)
-    };
-  }
-
   private refreshSnapshot(): void {
     // A headless server room has no React shell: nobody subscribes, so the
     // (primary-player-shaped) snapshot would be pure wasted work every tick.
     if (this.headless) return;
-    const next = this.buildSnapshot();
+    const next = this.hud.project(this.state, this);
     const prev = this.snapshot;
     const changed = (Object.keys(next) as Array<keyof GameSnapshot>).some((key) => next[key] !== prev[key]);
     if (!changed) return;
