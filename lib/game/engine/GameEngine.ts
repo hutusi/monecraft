@@ -52,7 +52,7 @@ import {
   WORLDGEN_VERSION
 } from "@/lib/game/config";
 import { bossTracking, trackTarget, type BossTracking } from "@/lib/game/bossTracking";
-import { createEmptyArmorEquipment, createEmptySlot, createInitialInventory, ITEM_DEF_BY_ID, maxStackSizeForItem } from "@/lib/game/items";
+import { createEmptySlot, ITEM_DEF_BY_ID, maxStackSizeForItem } from "@/lib/game/items";
 import {
   canMaterialRepair,
   combineSlots,
@@ -83,10 +83,8 @@ import {
   restorePlayerDimension,
   restorePlayerPosition,
   restorePortalArrival,
-  restoreGameMode,
   restoreDifficulty,
   restoreHardcore,
-  restoreGameOver,
   restoreSelectedSlot,
   restoreSpawnPoint,
   restoreXp,
@@ -103,15 +101,13 @@ import {
 } from "@/lib/game/save";
 import { canEditBlocks, canInteract, isGameMode, isNoclip, type GameMode } from "@/lib/game/gameModes";
 import { hostilesSpawn, isDifficulty, type Difficulty } from "@/lib/game/difficulties";
-import { createNetherFloorYAt, createSurfaceYAt, findNetherSpawn, findSpawnOnLand, randomLandPointNear, type SurfaceYAtFn } from "@/lib/game/spawn";
+import { createNetherFloorYAt, createSurfaceYAt, findWorldSpawn, randomLandPointNear, type SurfaceYAtFn } from "@/lib/game/spawn";
 import { rollMobDrops } from "@/lib/game/mobLoot";
 import { MOB_TEMPLATES, mobHalfHeight } from "@/lib/game/mobs";
 import type { DimensionId, DimensionSection, InventorySlot, SaveData, SavedMob, SavedPlayer } from "@/lib/game/types";
 import { createBlockChangeTracker, type DetailedEdit } from "./blockChanges";
 import { CONTAINER_SLOT_BASE, type Command } from "./commands";
 import {
-  createIdleInput,
-  createPlayerTimers,
   createWorldTimers,
   LOCAL_PLAYER_ID,
   nextCameraMode,
@@ -123,7 +119,7 @@ import {
   type PlayerId,
   type PlayerState
 } from "./state";
-import { allEligiblePlayersSleeping, closePanels, installPlayerAliases, mustGetPlayer, nearestPlayerTo } from "./players";
+import { allEligiblePlayersSleeping, closePanels, createPlayerState, installPlayerAliases, mustGetPlayer, nearestPlayerTo, resolvePlayerMode } from "./players";
 import { daylightAt, dimensionDaylightAt, tickDayNight } from "./systems/dayNight";
 import { tickWeather } from "./systems/weather";
 import { applyDamageWithArmor, applyNonLethalDamage, applyUnmitigatedDamage, tickRespawnTimer } from "./systems/playerLife";
@@ -360,57 +356,13 @@ export class GameEngine {
     // saving is what lets a room hold an engine per dimension on the same VM.
     if (!this.headless) world.light = computeFullLight(world);
 
-    const firstSpawn =
-      dimension === "nether"
-        ? findNetherSpawn(world, this.surfaceYAt, Math.floor(world.sizeX / 2), Math.floor(world.sizeZ / 2))
-        : findSpawnOnLand(world, Math.floor(world.sizeX / 2), Math.floor(world.sizeZ / 2));
+    const firstSpawn = findWorldSpawn(world, dimension, this.surfaceYAt, Math.floor(world.sizeX / 2), Math.floor(world.sizeZ / 2));
     // Hardcore is resolved first because it OVERRIDES mode/difficulty: a hardcore
-    // world is locked to Survival + Hard. A persisted gameOver (the run already
-    // ended in death) boots straight into Spectator so the dead world is roamable,
-    // not playable. isFlying = (gameMode === "spectator") then yields a free camera.
+    // world is locked to Survival + Hard (resolvePlayerMode has the mode half).
     const hardcore = save ? restoreHardcore(save) : (options.hardcore ?? false);
-    const gameOver = save && savedLocal ? restoreGameOver(save, savedLocal) : false;
     // A restored save's own (possibly switched) difficulty wins; hardcore forces Hard.
     const difficulty = hardcore ? "hard" : save ? restoreDifficulty(save) : (options.difficulty ?? "normal");
-    // A restored save's own (possibly switched) mode wins; hardcore forces Survival,
-    // except after game-over, where the player spectates their dead world.
-    const gameMode = gameOver ? "spectator" : hardcore ? "survival" : savedLocal ? restoreGameMode(savedLocal) : (options.gameMode ?? "survival");
-    const localPlayer: PlayerState = {
-      id: LOCAL_PLAYER_ID,
-      position: new THREE.Vector3(firstSpawn.x, firstSpawn.y, firstSpawn.z),
-      velocity: new THREE.Vector3(),
-      yaw: 0,
-      pitch: 0,
-      onGround: false,
-      gameMode,
-      isFlying: gameMode === "spectator", // Spectator is always airborne
-      gameOver,
-      inventory: createInitialInventory(),
-      equippedArmor: createEmptyArmorEquipment(),
-      selectedSlot: 0,
-      hearts: MAX_HEARTS,
-      hunger: MAX_HUNGER,
-      oxygen: MAX_OXYGEN,
-      effects: new Map(),
-      xp: 0,
-      stats: new Map(),
-      advancements: new Set(),
-      isDead: false,
-      respawnTimer: 0,
-      spawnPoint: null,
-      mining: { targetKey: "", progress: 0 },
-      fishing: null,
-      mountedVehicleId: null,
-      inventoryOpen: false,
-      advancementsOpen: false,
-      craftingStation: null,
-      activeVillagerProfession: null,
-      openContainerIndex: null,
-      sleeping: false,
-      input: createIdleInput(),
-      remoteMove: null,
-      timers: createPlayerTimers()
-    };
+    const localPlayer = createPlayerState(LOCAL_PLAYER_ID, firstSpawn, resolvePlayerMode(hardcore, savedLocal, options.gameMode));
 
     this.state = installPlayerAliases({
       world,
@@ -1168,44 +1120,9 @@ export class GameEngine {
   addPlayer(spec: { id: PlayerId; gameMode?: GameMode; restore?: SavedPlayer | null }): PlayerState {
     const state = this.state;
     if (state.players.has(spec.id)) return mustGetPlayer(state, spec.id);
-    const spawn = findSpawnOnLand(state.world, Math.floor(state.world.sizeX / 2), Math.floor(state.world.sizeZ / 2));
-    const gameMode = state.hardcore ? "survival" : (spec.gameMode ?? "survival");
-    const player: PlayerState = {
-      id: spec.id,
-      position: new THREE.Vector3(spawn.x, spawn.y, spawn.z),
-      velocity: new THREE.Vector3(),
-      yaw: 0,
-      pitch: 0,
-      onGround: false,
-      gameMode,
-      isFlying: gameMode === "spectator",
-      gameOver: false,
-      inventory: createInitialInventory(),
-      equippedArmor: createEmptyArmorEquipment(),
-      selectedSlot: 0,
-      hearts: MAX_HEARTS,
-      hunger: MAX_HUNGER,
-      oxygen: MAX_OXYGEN,
-      effects: new Map(),
-      xp: 0,
-      stats: new Map(),
-      advancements: new Set(),
-      isDead: false,
-      respawnTimer: 0,
-      spawnPoint: null,
-      mining: { targetKey: "", progress: 0 },
-      fishing: null,
-      mountedVehicleId: null,
-      inventoryOpen: false,
-      advancementsOpen: false,
-      craftingStation: null,
-      activeVillagerProfession: null,
-      openContainerIndex: null,
-      sleeping: false,
-      input: createIdleInput(),
-      remoteMove: null,
-      timers: createPlayerTimers()
-    };
+    const { world } = state;
+    const spawn = findWorldSpawn(world, state.dimension, this.surfaceYAt, Math.floor(world.sizeX / 2), Math.floor(world.sizeZ / 2));
+    const player = createPlayerState(spec.id, spawn, resolvePlayerMode(state.hardcore, spec.restore ?? null, spec.gameMode));
     if (spec.restore) this.restorePlayerFields(player, spec.restore);
     // APPEARING inside a portal surface never travels — only walking in does.
     // Without this, a player who left (or was seated) latched inside a portal
@@ -1268,13 +1185,12 @@ export class GameEngine {
     };
   }
 
-  /** Restores one player's persisted slice onto a live PlayerState (the mirror of serializePlayer). */
+  /**
+   * Restores one player's persisted slice onto a freshly created PlayerState
+   * (the mirror of serializePlayer). Their mode is already on it: createPlayerState
+   * takes it from resolvePlayerMode, which reads the same save.
+   */
   private restorePlayerFields(player: PlayerState, saved: SavedPlayer): void {
-    // Resolve mode the same way the constructor does for the primary: a dead
-    // hardcore world spectates, hardcore forces survival, else the saved mode.
-    player.gameOver = saved.gameOver === true;
-    player.gameMode = player.gameOver ? "spectator" : this.state.hardcore ? "survival" : restoreGameMode(saved);
-    player.isFlying = player.gameMode === "spectator";
     player.inventory = restoreInventorySlots(saved) ?? player.inventory;
     player.equippedArmor = restoreEquippedArmor(saved) ?? player.equippedArmor;
     player.selectedSlot = restoreSelectedSlot(saved) ?? player.selectedSlot;
@@ -1781,14 +1697,7 @@ export class GameEngine {
 
   private forceUnstuck(player: PlayerState): void {
     const state = this.state;
-    // The nether needs its own relocation: findSpawnOnLand reads highestSolidY,
-    // which in a roofed world is the bedrock ceiling — and out-of-bounds cells
-    // read as air, so the roof PASSES its safety checks. Target a cavern-floor
-    // pocket via the dimension's surfaceYAt instead.
-    const safe =
-      state.dimension === "nether"
-        ? findNetherSpawn(state.world, this.surfaceYAt, Math.floor(player.position.x), Math.floor(player.position.z))
-        : findSpawnOnLand(state.world, player.position.x, player.position.z, true);
+    const safe = findWorldSpawn(state.world, state.dimension, this.surfaceYAt, player.position.x, player.position.z);
     player.position.set(safe.x, safe.y, safe.z);
     player.velocity.set(0, 0, 0);
     player.onGround = false;
