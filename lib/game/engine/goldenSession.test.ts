@@ -16,7 +16,8 @@ import type { MobKind } from "@/lib/game/types";
 
 /**
  * The refactoring safety net: seeded engines play a scripted session, and each
- * stage pins a digest of the save, the HUD snapshot, and every event emitted.
+ * stage pins a digest of the save, the HUD snapshot, how often that snapshot
+ * changed, and every event emitted.
  * Moving engine code around must not change a digest; a deliberate behavior
  * change re-baselines the stages it touches (policy in docs/testing.md).
  */
@@ -45,73 +46,76 @@ function canonical(value: unknown): string {
 }
 
 const GOLDEN: Record<string, string> = {
-  "arrive in the nether": "4d460ac0f6ae20e6",
-  boot: "220ac9009ae2de35",
-  bow: "ca77abf521722272",
-  "breed sheep": "68a9b32fe19e4a73",
-  buckets: "0272c8659f6934c7",
-  "button and plate": "cf2963572bbf7084",
-  chest: "d81c1f52a659a984",
-  "click on a chest": "3bcd3f648879382d",
-  "click on a raft": "6b3a07c6d469383f",
-  "click on a villager": "680a53b8f9eb4bba",
-  "click on a wild cat": "dcc0aa683252ab78",
-  "click on an own pet": "0136af2a1b132056",
-  "craft, sort and dress": "163210f142022b10",
-  "defeat the boss": "11f62c00fcab876f",
-  difficulty: "5afefbded65ca957",
-  door: "c995bcdc6abd1fcd",
-  "eat and drink": "163cb04a51d72b73",
-  "enchant and anvil": "d78d13e4edb49017",
-  "everything asleep": "3e53b6096118dada",
-  "everything dead": "ddbe659447e1073a",
-  "everything in a panel": "7507a490b001f40c",
-  "everything in adventure": "f8e618d585306fd0",
-  "everything in creative": "a231a7e93161fb5d",
-  "everything in spectator": "e3f7d7ab7edb9bdb",
-  "everything in survival": "6e64d31adea325a3",
-  "everything, free to act": "a73df92aa0f7e648",
-  "fall, then die at an open chest": "5895039a67959b6d",
-  farm: "445d46a0baedac49",
-  fish: "47754b0dad2b47ca",
-  "full and looted chests": "5d4f5d8c6041ca04",
-  grindstone: "85030b3de7298424",
-  "hardcore boot": "5266631aa334fd85",
-  "hardcore death": "36af4ee31438f121",
-  "lever, lamp and tnt": "d43cb67ddfef41ec",
-  "mine and place": "edbfdbd0c7c992b2",
-  minecart: "9615b27ac834b903",
-  "modes, debug and pause": "d3f9641bbf802aee",
-  "nether boot": "7570a4dec0c276b3",
-  "nether death and respawn": "5a1b99efd71ea8db",
-  "nether play": "01d148c145bc6fad",
-  "play on": "93e1ac46591bc061",
-  portal: "7ac0df2250ec05e7",
-  raft: "d05abc527ba406f4",
-  raidLost: "3f7bc2d7e4ffcfc6",
-  raidWon: "aae70e410dad6083",
-  reload: "15375e9f2109639d",
-  "rescued from below the world": "696eb7a6b490749b",
-  "respawn at the bed": "47d14de1cc3dd808",
-  "return home": "790e3211db2d4b15",
-  "server death and respawn": "a54dcc3f65c6ee81",
-  "server joins": "bd8fc497aca2c4a6",
-  "server leaves and rejoins": "cfdccadd88b727cc",
-  "server poses and a hard landing": "5d08582079902937",
-  "server shares a chest": "68f8ab9d6c5913cf",
-  sleep: "35ee709bffeffbee",
-  spawner: "8809fa65e0d2b50f",
-  "spear, then a creeper": "39459f0ca5910235",
-  "station 26": "a623fdef77d5d843",
-  "station 51": "93d7b2c43e257c09",
-  "station 52": "bb01ac13d900251f",
-  "station 53": "8032c417aa9526e2",
-  "station 54": "094bb160bf680e85",
-  "summon the boss": "bc66625481aadd0c",
-  sword: "a9b6b3119f03439a",
-  "tame and sit a wolf": "c4d759c8e7f15b6b",
-  trade: "6f5493d7c94d5481",
-  "walk the terrain at dawn": "9bf370e78d2ac34a"
+  "arrive in the nether": "4ce544515a1794ac",
+  boot: "640411818405523a",
+  bow: "0ee53f9c83c103c5",
+  "breed sheep": "eeac2f9f01b97bae",
+  buckets: "eea17fe3c5903a27",
+  "button and plate": "bdd66a9b50771a31",
+  chest: "6291c506d3b5548c",
+  "click on a chest": "e7726fca08bdb5cb",
+  "click on a raft": "058673f55afb7644",
+  "click on a villager": "42e68c29c6bb6fea",
+  "click on a wild cat": "fcac1c5d5c856471",
+  "click on an own pet": "683a0eadc187939b",
+  "craft, sort and dress": "5bcc5e5ed8f3fbb3",
+  "defeat the boss": "9aa035699d4d37e7",
+  difficulty: "c7af4c063297ca99",
+  door: "0bfa06a45b591214",
+  "eat and drink": "21841504d0968361",
+  "enchant and anvil": "78593273d5bcc03e",
+  "everything asleep": "b60cda9185991144",
+  "everything dead": "20a0c5f412b54eea",
+  "everything in a panel": "c0e6b3cad72fa18a",
+  "everything in adventure": "db68ac9dc8a72b89",
+  "everything in creative": "602837a370470724",
+  "everything in spectator": "d9d8947deee753ce",
+  "everything in survival": "c32202e01d2ebde7",
+  "everything, free to act": "2b22b5fe34806281",
+  "fall, then die at an open chest": "5a585c7456e34481",
+  farm: "ad3913f2b76d3834",
+  fish: "95a2c49369fcc246",
+  "full and looted chests": "ef7e68655ec7f6cc",
+  grindstone: "0309c82095cd4017",
+  "hardcore boot": "c97356cba2d9a391",
+  "hardcore death": "0038027682e4d5b4",
+  "lever, lamp and tnt": "37e401d7667270a2",
+  "mine and place": "244580f3a4ef75b8",
+  minecart: "a45ddc96c776717a",
+  "modes, debug and pause": "2ed396d75364984d",
+  "nether boot": "aff6d74f37f25ea7",
+  "nether death and respawn": "95a1f54e3bb82cd3",
+  "nether play": "5650f2468ec343ef",
+  "play on": "4fb61d8ac428766c",
+  portal: "6592d6282cc3339d",
+  raft: "5a7403d08cb44732",
+  raidLost: "508ce2133fa63498",
+  raidWon: "4d62c55d11a27961",
+  reload: "9138172b6d86e835",
+  "rescued from below the world": "1311afaa8eade2c2",
+  "respawn at the bed": "31cde69f0ba66015",
+  "return home": "082ca901e5340be9",
+  "server death and respawn": "b79c96a09ea810b8",
+  "server joins": "be80a4748345ec96",
+  "server leaves and rejoins": "0bc563fdd603c272",
+  "server poses and a hard landing": "a2f7abd73042e01c",
+  "server shares a chest": "66f5bfa04bc1543f",
+  sleep: "7091394815c539db",
+  spawner: "b351a0634dcadcca",
+  "spear, then a creeper": "cab6db01c962ac4b",
+  "station 26": "1a4f2ae814fcfa49",
+  "station 51": "b968c14d45f80211",
+  "station 52": "9b62cf41d6b3ee4d",
+  "station 53": "99b1ba7286104611",
+  "station 54": "35562f3a3408ad1f",
+  "summon the boss": "0d634578a8cc1964",
+  sword: "0b306abc028c6d25",
+  "tame and sit a wolf": "c61db48774f5ed6f",
+  trade: "d582b3d9eb412eac",
+  "walk the terrain at dawn": "d87d0e1d481c04b3",
+  "chest open": "1384b32e584d4557",
+  "treasure found": "aad5f0533b22906b",
+  "treasure map": "da0c08000a590f16"
 };
 
 /** The middle of a world small enough to boot in under 100 ms and big enough to hold land and villages. */
@@ -128,10 +132,13 @@ class Session {
   /** What happened, stamped with the tick it happened on: order between systems is behavior too. */
   private log: Array<{ tick: number; event: GameEvent }> = [];
   private tick = 0;
+  /** How often the HUD would have re-rendered: the snapshot must keep its identity while nothing visible changes. */
+  private renders = 0;
   private nextMob = 9000;
 
   constructor(options: GameEngineOptions = {}) {
-    this.engine = new GameEngine({ seed: 1337, rng: mulberry32(42), headless: true, worldSize: { x: SIZE, y: 150, z: SIZE }, ...options });
+    this.engine = new GameEngine({ seed: 1337, rng: mulberry32(42), worldSize: { x: SIZE, y: 150, z: SIZE }, ...options });
+    this.engine.subscribe(() => (this.renders += 1));
   }
 
   get player(): PlayerState {
@@ -255,8 +262,10 @@ class Session {
 
   mark(stage: string): void {
     this.collect();
-    const seen = canonical({ save: this.engine.serialize(), snapshot: this.engine.getSnapshot(), log: this.log });
+    const snapshot = { ...this.engine.getSnapshot(), api: null }; // the api is the engine itself
+    const seen = canonical({ save: this.engine.serialize(), snapshot, renders: this.renders, log: this.log });
     this.log = [];
+    this.renders = 0;
     this.digests[stage] = new Bun.CryptoHasher("sha256").update(seen).digest("hex").slice(0, 16);
   }
 }
@@ -317,6 +326,7 @@ function playSurvival(): Session {
   s.act({ type: "moveStack", from: 0, to: CONTAINER_SLOT_BASE + 3 });
   s.act({ type: "swapSlots", from: 1, to: CONTAINER_SLOT_BASE });
   expect(state.containers.get(chest)?.[3].id).toBe("dirt");
+  s.mark("chest open");
   s.act({ type: "pause" }); // refused: the panel owns this Escape
   s.act({ type: "closePanels" });
   s.mark("chest");
@@ -687,6 +697,24 @@ function playClicks(): Session {
   return s;
 }
 
+/** Follows a treasure map: the compass appears with it, turns with the player, and goes once the chest is looted. */
+function playCompass(): Session {
+  const s = new Session();
+  const { state } = s.engine;
+  s.room();
+  s.calm();
+  state.treasureSites = [{ x: X + 20, y: s.floor, z: Z - 15, index: 1 }];
+  s.hold("treasure_map");
+  s.run(1);
+  s.run(1, frameInput({ keys: ["KeyW"] }));
+  expect(s.engine.getSnapshot().treasure).not.toBeNull();
+  s.mark("treasure map");
+  state.lootedWorldgenChests.add(1);
+  s.run(0.1);
+  s.mark("treasure found");
+  return s;
+}
+
 /** Tries every action, with something in hand each could work on, in the states that refuse some of them. */
 function playRefusals(): Session {
   const s = new Session();
@@ -790,7 +818,7 @@ function playHardcore(): Session {
 }
 
 function playServer(): Session {
-  const s = new Session({ authority: "server", bootPlayer: false });
+  const s = new Session({ authority: "server", bootPlayer: false, headless: true });
   const { state } = s.engine;
   const tick = (seconds: number) => {
     for (let i = 0; i < Math.round(seconds * 20); i += 1) s.step(0.05);
@@ -899,7 +927,7 @@ const COMMANDS: Record<Command["type"], true> = {
 
 describe("the golden session", () => {
   const survival = playSurvival();
-  const sessions = [survival, playReload(survival), playHardcore(), ...playTravel(), playClicks(), playRefusals(), playServer(), playNether()];
+  const sessions = [survival, playReload(survival), playHardcore(), ...playTravel(), playClicks(), playCompass(), playRefusals(), playServer(), playNether()];
 
   test("reaches every command and every event the engine can emit", () => {
     const played = new Set(sessions.flatMap((s) => [...s.commands]));
