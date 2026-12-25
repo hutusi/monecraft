@@ -261,6 +261,47 @@ describe("incremental relight (applyEdit)", () => {
   });
 });
 
+describe("incremental relight among several light sources", () => {
+  // A see-through source stands in light brighter than its own, so taking the
+  // brighter one away looks just like taking away the light it stood in.
+  test.each([
+    ["a redstone torch", BlockId.RedstoneTorch, 7],
+    ["a portal", BlockId.NetherPortal, 11]
+  ])("%s keeps its own light when a brighter one beside it goes", (_name, source, own) => {
+    const world = new VoxelWorld(32, 24, 32, 1);
+    world.light = computeFullLight(world);
+    const put = (x: number, block: BlockId) => {
+      world.set(x, 10, 16, block);
+      applyEdit(world, world.light, x, 10, 16);
+    };
+    put(16, source);
+    put(18, BlockId.Torch);
+    expect(blockLightAt(world.light, world.index(16, 10, 16))).toBe(12); // the torch outshines it
+    put(18, BlockId.Air);
+    expect(blockLightAt(world.light, world.index(16, 10, 16))).toBe(own);
+    expect(world.light).toEqual(computeFullLight(world));
+  });
+
+  test("sources coming and going in any order stays byte-identical to a full rebake", () => {
+    // Few enough that a weak source is often left as the only light around:
+    // among many, the others hide a mistake.
+    const world = new VoxelWorld(32, 20, 20, 1);
+    world.light = computeFullLight(world);
+    let seed = 0x51ed270b;
+    const pick = (n: number) => {
+      seed = (Math.imul(seed, 1103515245) + 12345) >>> 0;
+      return (seed >>> 8) % n;
+    };
+    const palette = [BlockId.Air, BlockId.Air, BlockId.Stone, BlockId.Torch, BlockId.RedstoneTorch, BlockId.NetherPortal];
+    for (let i = 0; i < 200; i += 1) {
+      const x = 8 + 4 * pick(5);
+      world.set(x, 10, 10, palette[pick(palette.length)]);
+      applyEdit(world, world.light, x, 10, 10);
+      expect(world.light).toEqual(computeFullLight(world));
+    }
+  });
+});
+
 /**
  * The light rules in their plainest form — sunlight down each column, then
  * spread from every lit cell until nothing changes — with none of the bake's

@@ -262,9 +262,10 @@ export function applyEdit(world: VoxelWorld, light: Uint8Array, x: number, y: nu
  * column above, so it is torn down too.
  */
 function removeChannel(world: VoxelWorld, light: Uint8Array, startIdx: number, startLevel: number, sky: boolean, before: LightBefore): number[] {
-  const { sizeX, sizeZ } = world;
+  const { blocks, sizeX, sizeZ } = world;
   const layer = sizeX * sizeZ;
   const refill: number[] = [];
+  const sources: number[] = [];
   const idxQueue: number[] = [startIdx];
   const levelQueue: number[] = [startLevel];
   let head = 0;
@@ -298,10 +299,18 @@ function removeChannel(world: VoxelWorld, light: Uint8Array, startIdx: number, s
         setChannel(light, nidx, 0, sky, before);
         idxQueue.push(nidx);
         levelQueue.push(nl);
+        if (!sky && EMISSION[nb] > 0) sources.push(nidx);
       } else if (nl > wouldGive && nl > 0) {
         refill.push(nidx);
       }
     }
+  }
+  // A see-through source (a redstone torch, a portal) standing in brighter light
+  // was torn down with it. It still gives its own — but only once everything is
+  // down, or the next cell over would take it for borrowed light again.
+  for (const idx of sources) {
+    setChannel(light, idx, EMISSION[blocks[idx]], sky, before);
+    refill.push(idx);
   }
   return refill;
 }
