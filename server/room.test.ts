@@ -1,4 +1,4 @@
-import { describe, expect, spyOn, test } from "bun:test";
+import { describe, expect, setDefaultTimeout, spyOn, test } from "bun:test";
 import * as THREE from "three";
 import { PROTOCOL_VERSION, type ServerMessage, type WorldSync } from "@/lib/net/protocol";
 import { gunzipWorldSync } from "@/lib/net/codec";
@@ -18,6 +18,10 @@ import { Room, type ClientSink } from "./room";
  * engine. Room construction takes a couple of seconds (worldgen); the suite
  * shares one room per describe where isolation allows.
  */
+
+// Most of that is one or two whole worlds, which a busy machine can take far
+// longer over than the default 5 seconds.
+setDefaultTimeout(60_000);
 
 type Frame = { kind: "text"; message: ServerMessage } | { kind: "binary"; sync: Promise<WorldSync | null> } | { kind: "close"; code: number };
 
