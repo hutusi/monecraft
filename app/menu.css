@@ -374,6 +374,7 @@
   justify-content: center;
   min-height: 100vh;
   min-height: 100dvh;
+  color: var(--mc-text-light);
 }
 
 .join-page .net-modal-box {
