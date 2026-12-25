@@ -1,7 +1,8 @@
 import type { Command } from "@/lib/game/engine/commands";
-import type { GameEvent } from "@/lib/game/engine/state";
+import type { GameEvent, PlayerState } from "@/lib/game/engine/state";
 import { ENCHANTMENT_DEFS } from "@/lib/game/enchantments";
-import type { DimensionId, EnchantmentId, SavedContainer, SavedMob, SavedPlayer, SavedStat } from "@/lib/game/types";
+import { ARMOR_SLOTS } from "@/lib/game/items";
+import type { ArmorSlot, DimensionId, EnchantmentId, SavedContainer, SavedMob, SavedPlayer, SavedStat } from "@/lib/game/types";
 
 /**
  * The client↔game-server wire protocol. Versioned as a whole: a client built
@@ -161,6 +162,16 @@ export type ProjectilePose = { id: number; x: number; y: number; z: number; vx: 
 export type PlayerPose = { id: string; x: number; y: number; z: number; yaw: number; pitch: number };
 
 /**
+ * The panel the server has open for the recipient: a station, a villager's
+ * trades (with the profession that decides which) or a chest, by voxel index.
+ */
+export type OpenPanel = {
+  station: PlayerState["craftingStation"];
+  profession: PlayerState["activeVillagerProfession"];
+  container: number | null;
+};
+
+/**
  * The per-player private delta: the server-authoritative mirror of what the
  * SP snapshot shows about YOU. Only changed fields are present.
  */
@@ -188,6 +199,13 @@ export type SelfDelta = {
    * position (the client snaps to it and skips its own motion integration).
    */
   mountedVehicleId?: number | null;
+  /**
+   * The station, trades or chest open for the recipient, or null once it closed.
+   * Present only on the tick it changes; a chest's contents travel ahead of it in
+   * a `container` message. Null says nothing about the recipient's own inventory
+   * screen, which only their client knows is open.
+   */
+  panel?: OpenPanel | null;
   x?: number;
   y?: number;
   z?: number;
@@ -225,6 +243,7 @@ export type PlayerLeftMessage = { t: "playerLeft"; id: string };
 export type DimensionMessage = { t: "dim"; dimension: DimensionId; tick: number; dayClock: number };
 /** Broadcast whenever ANY player changes dimension (roster tags, toasts, replica prune/adopt of that player). */
 export type PlayerDimensionMessage = { t: "playerDim"; id: string; dimension: DimensionId };
+/** What is in the chest the recipient has open: sent when they open it and whenever it changes until they close it. */
 export type ContainerMessage = { t: "container"; index: number; slots: SavedContainer["slots"] };
 export type ChatBroadcastMessage = { t: "chat"; from: string; name: string; text: string };
 export type PongMessage = { t: "pong"; id: number; tMs: number; serverTick: number };
@@ -291,7 +310,7 @@ export function readCommand(v: unknown): Command | null {
     case "toggleEquipArmor":
       return isNum(c.index) ? { type: "toggleEquipArmor", index: Math.floor(c.index) } : null;
     case "unequipArmor":
-      return c.slot === "helmet" || c.slot === "chestplate" || c.slot === "leggings" || c.slot === "boots" ? { type: "unequipArmor", slot: c.slot } : null;
+      return ARMOR_SLOTS.includes(c.slot as ArmorSlot) ? { type: "unequipArmor", slot: c.slot as ArmorSlot } : null;
     case "anvilRename":
       return isStr(c.name) ? { type: "anvilRename", name: c.name.slice(0, 64) } : null;
     case "enchant":
@@ -307,6 +326,7 @@ export function readCommand(v: unknown): Command | null {
     case "setDifficulty":
       return isStr(c.difficulty) ? ({ type: "setDifficulty", difficulty: c.difficulty } as Command) : null;
     case "toggleInventory":
+    case "closePanels":
     case "toggleAdvancements":
     case "eatFood":
     case "drinkPotion":

@@ -14,6 +14,8 @@ import {
   serializeStats
 } from "@/lib/game/save";
 import type { DimensionId, DimensionSection, SavedPlayer, SaveData } from "@/lib/game/types";
+import { eventsFor } from "@/lib/game/engine/eventScope";
+import { hasWorldPanel } from "@/lib/game/engine/players";
 import type { PlayerState } from "@/lib/game/engine/state";
 import { encodeServerMessage, gzipWorldSync, qAng, qPos } from "@/lib/net/codec";
 import {
@@ -25,6 +27,7 @@ import {
   ROOM_CAPACITY,
   type ClientMessage,
   type MobPose,
+  type OpenPanel,
   type PlayerPose,
   type ProjectilePose,
   type RosterEntry,
@@ -115,7 +118,25 @@ type ClientConn = {
     mountedVehicleId: number | null;
     advancementsSize: number;
     statsSig: string;
+    /** The panel as last sent. Null: no telling what their screen shows, so the next tick says. */
+    panelKey: string | null;
   } | null;
+  /** The open chest's slots as last sent (replaced on every move, so a reference compare finds a change). Null: no chest open. */
+  containerShadow: unknown;
+};
+
+/** What this player has open in the world, or null. */
+function openPanelOf(player: PlayerState): OpenPanel | null {
+  if (!hasWorldPanel(player)) return null;
+  return { station: player.craftingStation, profession: player.activeVillagerProfession, container: player.openContainerIndex };
+}
+
+/** Knobs only tests turn. */
+export type RoomOptions = {
+  /** Entries kept in the replay log. */
+  commandLogSize?: number;
+  /** A smaller footprint than the real 512x512, which takes most of a second to generate. */
+  worldSize?: { x: number; y: number; z: number };
 };
 
 /**
@@ -222,16 +243,18 @@ export class Room {
   /** Rolling replay log: recent commands + pose anchors (ring-bounded). */
   private readonly commandLog: CommandLogEntry[] = [];
   private readonly commandLogSize: number;
+  private readonly worldSize: RoomOptions["worldSize"];
 
   constructor(
     record: WorldRecord,
     persistence: Persistence,
     private readonly now: () => number = () => Date.now(),
-    commandLogSize = Number.parseInt(process.env.COMMAND_LOG_SIZE ?? "", 10) || DEFAULT_COMMAND_LOG_SIZE
+    options: RoomOptions = {}
   ) {
     this.worldId = record.id;
     this.persistence = persistence;
-    this.commandLogSize = commandLogSize;
+    this.commandLogSize = options.commandLogSize ?? (Number.parseInt(process.env.COMMAND_LOG_SIZE ?? "", 10) || DEFAULT_COMMAND_LOG_SIZE);
+    this.worldSize = options.worldSize;
     this.shards.set(
       "overworld",
       this.makeShard(
@@ -249,7 +272,8 @@ export class Room {
           dimension: "overworld",
           authority: "server",
           headless: true,
-          bootPlayer: false
+          bootPlayer: false,
+          worldSize: this.worldSize
         })
       )
     );
@@ -292,7 +316,8 @@ export class Room {
         dimension,
         authority: "server",
         headless: true,
-        bootPlayer: false
+        bootPlayer: false,
+        worldSize: this.worldSize
       })
     );
     this.shards.set(dimension, shard);
@@ -386,6 +411,7 @@ export class Room {
     conn.sink.send(bytes);
     conn.missedFrame = false;
     conn.shadow = null; // full SelfDelta with the next tick
+    conn.containerShadow = null; // and the open chest with it
   }
 
   /**
@@ -513,7 +539,8 @@ export class Room {
       lastPoseTick: this.tickCount,
       budget: { cmd: 0, chat: 0, attack: 0, resync: 0 },
       slowStrikes: 0,
-      shadow: null
+      shadow: null,
+      containerShadow: null
     };
     this.clients.set(claims.sub, conn);
     this.emptySinceMs = null;
@@ -662,6 +689,13 @@ export class Room {
           }
         }
         shard.engine.dispatch(message.cmd, playerId, opts);
+        // The client closed its panel before telling us, but a tick already on its
+        // way may open it there again, and they may reopen it before our next one.
+        // Whichever it was, the next tick states what is open, so both sides agree.
+        if (message.cmd.type === "closePanels") {
+          if (conn.shadow) conn.shadow.panelKey = null;
+          conn.containerShadow = null;
+        }
         return;
       }
       case "chat": {
@@ -898,11 +932,12 @@ export class Room {
       const shed = buffered > BACKPRESSURE_SOFT_BYTES;
       if (conn.missedFrame && !shed) this.resync(conn);
       const data = perShard.get(conn.dimension)!; // no one changes shards between the step and here
+      this.sendOpenContainer(conn); // ahead of the tick that opens the panel, which then never shows an empty chest
       const message: TickMessage = {
         t: "tick",
         n: this.tickCount,
         ...(data.blocks.length > 0 ? { blocks: data.blocks } : {}),
-        ev: data.events,
+        ev: eventsFor(conn.playerId, data.events),
         pp: shed ? [] : this.collectPlayerPoses(this.shardOf(conn), conn.playerId),
         mp: shed ? [] : data.mobPoses,
         ...(!shed && data.vehiclePoses.length > 0 ? { vp: data.vehiclePoses } : {}),
@@ -1081,6 +1116,19 @@ export class Room {
     }));
   }
 
+  /** Sends the chest this client has open, if they haven't seen it as it is now. Two players can have the same one open. */
+  private sendOpenContainer(conn: ClientConn): void {
+    const { state } = this.shardOf(conn).engine;
+    const index = state.players.get(conn.playerId)?.openContainerIndex ?? null;
+    const slots = index === null ? null : (state.containers.get(index) ?? null);
+    if (index !== null && slots && slots !== conn.containerShadow) {
+      const encoded = encodeServerMessage({ t: "container", index, slots: inventorySlotsSnapshot(slots) });
+      this.bytesOut += encoded.length;
+      conn.sink.send(encoded);
+    }
+    conn.containerShadow = slots;
+  }
+
   private buildSelfDelta(conn: ClientConn): { self: SelfDelta } | null {
     const player = this.shardOf(conn).engine.state.players.get(conn.playerId);
     if (!player) return null;
@@ -1105,6 +1153,9 @@ export class Room {
     // Advancements grow-only (send the full set on change); event-driven stats sync on change.
     if (!previous || previous.advancementsSize !== player.advancements.size) delta.advancements = [...player.advancements];
     if (!previous || previous.statsSig !== statsSig) delta.stats = eventStats;
+    const panel = openPanelOf(player);
+    const panelKey = JSON.stringify(panel);
+    if (!previous || previous.panelKey !== panelKey) delta.panel = panel;
     // Mounted: the server owns the rider's position. Announce the mount/dismount
     // transition (mountedVehicleId), and carry the authoritative position while
     // mounted (and on the dismount tick) so the client snaps rather than predicts.
@@ -1131,7 +1182,8 @@ export class Room {
       effectsKey,
       mountedVehicleId: player.mountedVehicleId,
       advancementsSize: player.advancements.size,
-      statsSig
+      statsSig,
+      panelKey
     };
     return Object.keys(delta).length > 0 ? { self: delta } : null;
   }

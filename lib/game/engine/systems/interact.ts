@@ -200,7 +200,7 @@ export function tryToggleSitPet(state: GameState, player: PlayerState, emit: Emi
   const index = findAimedMobIndex(state, player);
   if (index < 0) return false;
   const mob = state.mobs[index];
-  if (mob.owner == null) return false; // only your own pet
+  if (mob.owner !== player.id) return false; // only your own pet
   // Holding the pet's breeding treat means "breed", not "sit" — so a feed that was
   // declined (a baby, or one already in love) doesn't fall through and flip sitting.
   const slot = player.inventory[player.selectedSlot];

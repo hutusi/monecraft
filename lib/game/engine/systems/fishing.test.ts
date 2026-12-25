@@ -105,6 +105,7 @@ describe("fishing", () => {
     tickFishing(state, state, 5, () => 0, emit); // dt past the whole delay
     expect(state.fishing!.biting).toBe(true);
     expect(events.some((e) => e.type === "fishingBite")).toBe(true);
+    expect(events.find((e) => e.type === "fishingSplash")).toMatchObject({ cause: "bite", x: 8.5, y: 8, z: 5.5 });
   });
 
   test("reeling during the bite window yields a catch and drains durability", () => {
@@ -116,6 +117,7 @@ describe("fishing", () => {
     expect(state.inventory[0].durability).toBe(state.inventory[0].maxDurability! - 1);
     expect(state.fishing).toBeNull();
     expect(events.find((e) => e.type === "fishingCaught")).toMatchObject({ x: 8.5, y: 8, z: 5.5 });
+    expect(events.find((e) => e.type === "fishingSplash")).toMatchObject({ cause: "catch", x: 8.5, y: 8, z: 5.5 });
   });
 
   test("reeling with no bite comes back empty", () => {

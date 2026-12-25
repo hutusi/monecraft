@@ -17,6 +17,8 @@ export const CONTAINER_SLOT_BASE = 1000;
 export type Command =
   | { type: "selectSlot"; index: number }
   | { type: "toggleInventory" }
+  /** Close the open panel. Unlike the toggle it is safe to repeat, which is what a client telling a server needs. */
+  | { type: "closePanels" }
   | { type: "toggleAdvancements" }
   | { type: "craft"; recipeId: string }
   | { type: "swapSlots"; from: number; to: number }

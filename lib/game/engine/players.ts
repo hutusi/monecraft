@@ -80,6 +80,27 @@ export function primaryPlayer(state: GameState): PlayerState {
 }
 
 /**
+ * Closes whatever the player has open over the game: their inventory and, with
+ * it, the station, trades or chest that opened it. The one place that knows the
+ * full set, so no caller can leave one of them behind.
+ */
+export function closePanels(player: PlayerState): void {
+  player.inventoryOpen = false;
+  player.craftingStation = null;
+  player.activeVillagerProfession = null;
+  player.openContainerIndex = null;
+}
+
+/**
+ * True while the open panel belongs to something in the world (a station, a
+ * villager, a chest) rather than being the player's own inventory. Online that
+ * is what the server knows about: it opens these, the client only its own.
+ */
+export function hasWorldPanel(player: PlayerState): boolean {
+  return player.craftingStation !== null || player.openContainerIndex !== null;
+}
+
+/**
  * Nearest player (any mode) to a world XZ position, or null with no players.
  * The proximity anchor for flee/follow/interest behavior. Single-player: the
  * one player — exactly the old `state.player` reads.

@@ -801,7 +801,7 @@ export function restoreMobs(section: DimensionSection): SavedMob[] {
  * arrays keyed by voxel index. Per-slot validation only — the engine still
  * confirms each index actually holds a Chest block before using it.
  */
-export function readContainers(section: DimensionSection): Array<{ index: number; slots: InventorySlot[] }> {
+export function readContainers(section: Pick<DimensionSection, "blockEntities">): Array<{ index: number; slots: InventorySlot[] }> {
   if (!Array.isArray(section.blockEntities)) return [];
   const out: Array<{ index: number; slots: InventorySlot[] }> = [];
   for (const entry of section.blockEntities) {

@@ -123,7 +123,7 @@ import {
   type PlayerId,
   type PlayerState
 } from "./state";
-import { allEligiblePlayersSleeping, installPlayerAliases, mustGetPlayer, nearestPlayerTo } from "./players";
+import { allEligiblePlayersSleeping, closePanels, installPlayerAliases, mustGetPlayer, nearestPlayerTo } from "./players";
 import { daylightAt, dimensionDaylightAt, tickDayNight } from "./systems/dayNight";
 import { tickWeather } from "./systems/weather";
 import { applyDamageWithArmor, applyNonLethalDamage, applyUnmitigatedDamage, tickRespawnTimer } from "./systems/playerLife";
@@ -743,6 +743,8 @@ export class GameEngine {
       if (tickRespawnTimer(player, dt)) this.respawn(player);
       return;
     }
+    // The chest behind an open panel can go away under it: mined or blown up by someone else.
+    if (player.openContainerIndex !== null && state.world.blocks[player.openContainerIndex] !== BlockId.Chest) closePanels(player);
     // A sleeping player is immobilized until everyone joins them (or they wake).
     if (player.sleeping) return;
 
@@ -855,24 +857,22 @@ export class GameEngine {
       }
       case "toggleInventory": {
         if (!canInteract(player.gameMode)) break; // Spectator has no inventory
-        player.inventoryOpen = !player.inventoryOpen;
-        if (player.inventoryOpen) player.advancementsOpen = false; // the two full-screen overlays are mutually exclusive
-        if (!player.inventoryOpen) {
-          player.craftingStation = null; // leaving the panel closes the station
-          player.activeVillagerProfession = null; // ...and the open villager's trades
-          player.openContainerIndex = null; // ...and the open chest
+        if (player.inventoryOpen) {
+          closePanels(player); // leaving the panel closes the station, trades or chest behind it
+        } else {
+          player.inventoryOpen = true;
+          player.advancementsOpen = false; // the two full-screen overlays are mutually exclusive
         }
+        break;
+      }
+      case "closePanels": {
+        closePanels(player);
         break;
       }
       case "toggleAdvancements": {
         // A read-only progression overlay — available in any mode (even Spectator).
         player.advancementsOpen = !player.advancementsOpen;
-        if (player.advancementsOpen) {
-          player.inventoryOpen = false; // mutually exclusive with the inventory panel
-          player.craftingStation = null;
-          player.activeVillagerProfession = null;
-          player.openContainerIndex = null;
-        }
+        if (player.advancementsOpen) closePanels(player); // mutually exclusive with the inventory panel
         break;
       }
       case "craft": {
@@ -1112,8 +1112,7 @@ export class GameEngine {
         // would stall the sleep timer (step early-returns on paused before sleep).
         if (player.inventoryOpen || player.advancementsOpen || player.isDead || state.sleepTimer > 0 || state.victory || player.gameOver) break;
         state.paused = true;
-        player.craftingStation = null;
-        player.openContainerIndex = null;
+        closePanels(player);
         break;
       }
       case "resume": {
@@ -1533,6 +1532,7 @@ export class GameEngine {
       if (this.state.hardcore) return void this.triggerGameOver(player);
       clearEffects(player);
       resetMining(player);
+      closePanels(player);
       this.emit({ type: "died" }, player.id);
     } else if (player.hearts < heartsBefore) {
       this.emit({ type: "playerHurt" }, player.id);
@@ -1547,6 +1547,7 @@ export class GameEngine {
       if (this.state.hardcore) return void this.triggerGameOver(player);
       clearEffects(player);
       resetMining(player);
+      closePanels(player);
       this.emit({ type: "died" }, player.id);
     } else if (player.hearts < heartsBefore) {
       this.emit({ type: "playerHurt" }, player.id);
@@ -1570,9 +1571,7 @@ export class GameEngine {
     player.hearts = 0; // the run's final state (bars are hidden in spectator anyway)
     clearEffects(player);
     resetMining(player);
-    player.inventoryOpen = false;
-    player.craftingStation = null;
-    player.openContainerIndex = null;
+    closePanels(player);
     this.state.paused = false;
     this.emit({ type: "gameOver" }, player.id);
   }
@@ -1732,9 +1731,7 @@ export class GameEngine {
 
     player.isFlying = next === "spectator";
     resetMining(player);
-    player.inventoryOpen = false;
-    player.craftingStation = null;
-    player.openContainerIndex = null;
+    closePanels(player);
 
     if (!isNoclip(next) && (collidesAt(state.world, player.position, PLAYER_HALF_WIDTH, PLAYER_HEIGHT) || player.position.y < 2)) {
       this.forceUnstuck(player);
@@ -1815,9 +1812,9 @@ export class GameEngine {
     player.pitch = 0;
     clearEffects(player);
     resetMining(player);
-    state.thrownSpears = [];
+    state.thrownSpears = state.thrownSpears.filter((spear) => spear.owner !== player.id); // everyone else's fly on
     player.fishing = null;
-    this.events.push({ type: "respawned" });
+    this.emit({ type: "respawned" }, player.id);
   }
 
   /** Advances the day clock to the next morning after a sleep completes. */

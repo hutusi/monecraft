@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test";
+import { ARMOR_SLOTS } from "@/lib/game/items";
 import { decodeClientFrame, gunzipWorldSync, gzipWorldSync } from "./codec";
 import { readClientMessage, readCommand, type WorldSync } from "./protocol";
 
@@ -80,6 +81,15 @@ describe("client message validation", () => {
   test("chat is clipped to 256 chars", () => {
     const long = readClientMessage({ t: "chat", text: "x".repeat(999) });
     expect(long && long.t === "chat" ? long.text.length : 0).toBe(256);
+  });
+
+  test("every armor slot can be taken off, and only an armor slot", () => {
+    for (const slot of ARMOR_SLOTS) expect(readCommand({ type: "unequipArmor", slot })).toEqual({ type: "unequipArmor", slot });
+    for (const slot of ["cape", "", 3, null, undefined]) expect(readCommand({ type: "unequipArmor", slot })).toBeNull();
+  });
+
+  test("closing a panel the server opened crosses the wire", () => {
+    expect(readCommand({ type: "closePanels", extra: 1 })).toEqual({ type: "closePanels" });
   });
 
   test("the command allow-list drops local-presentation and malformed commands", () => {

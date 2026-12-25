@@ -14,14 +14,16 @@ import { Room, type ClientSink } from "./room";
 /**
  * The room's contracts, exercised through fake sockets against the in-memory
  * persistence — every joined client is a scripted sink, every tick is driven
- * by hand (no real timers), and the world is a real (small… no — full-size)
- * engine. Room construction takes a couple of seconds (worldgen); the suite
- * shares one room per describe where isolation allows.
+ * by hand (no real timers), and the engine is real, on a smaller world than
+ * players get (see WORLD).
  */
 
-// Most of that is one or two whole worlds, which a busy machine can take far
-// longer over than the default 5 seconds.
+// Every test boots a world or two, which a busy machine can take far longer over
+// than the default 5 seconds.
 setDefaultTimeout(60_000);
+
+/** Room for every coordinate used below, at a sixteenth of the terrain a real room generates. */
+const WORLD = { x: 128, y: 150, z: 128 };
 
 type Frame = { kind: "text"; message: ServerMessage } | { kind: "binary"; sync: Promise<WorldSync | null> } | { kind: "close"; code: number };
 
@@ -65,7 +67,9 @@ const move = { forward: false, back: false, left: false, right: false, jump: fal
 async function makeRoom(worldId = "w1") {
   const persistence = createMemoryPersistence();
   const record = await persistence.loadWorld(worldId);
-  const room = new Room(record!, persistence, () => 0);
+  const room = new Room(record!, persistence, () => 0, { worldSize: WORLD });
+  // With this little ground, a new world's hostiles can start within reach of a player and hit them mid-test.
+  room.engine.state.mobs = room.engine.state.mobs.filter((mob) => !mob.hostile);
   return { room, persistence };
 }
 
@@ -305,12 +309,13 @@ describe("room lifecycle", () => {
     await room.handleMessage("alice", { t: "cmd", d: "overworld", seq: 1, cmd: { type: "attack" }, pose });
     (room as unknown as { tick(dt: number): void }).tick(0.05);
 
-    const swungAtB = b
-      .messagesOf("tick")
-      .at(-1)
-      ?.ev.find((e) => e.type === "attackSwung");
-    expect(swungAtB).toBeDefined();
-    expect(swungAtB?.playerId).toBe("alice");
+    const swungAt = (sink: typeof a) =>
+      sink
+        .messagesOf("tick")
+        .at(-1)
+        ?.ev.find((e) => e.type === "attackSwung");
+    expect(swungAt(a)?.playerId).toBe("alice");
+    expect(swungAt(b)).toBeUndefined(); // her swing; on his screen it would be his arm
   });
 
   test("a speed-hacked pose is refused and answered with forcePose; an honest one sticks", async () => {
@@ -587,7 +592,7 @@ describe("ops surface", () => {
   test("the ring buffer is bounded to its configured size", async () => {
     const persistence = createMemoryPersistence();
     const record = await persistence.loadWorld("w1");
-    const room = new Room(record!, persistence, () => 0, 5); // tiny log
+    const room = new Room(record!, persistence, () => 0, { commandLogSize: 5, worldSize: WORLD }); // tiny log
     const a = fakeSink();
     await room.join(claimsFor("alice", "w1"), a);
     for (let i = 0; i < 30; i += 1)
@@ -824,9 +829,7 @@ describe("melee lag compensation (view-stamped attacks)", () => {
   test("attack commands are budgeted per second; the budget refills at the boundary", async () => {
     const { room } = await makeRoom();
     const a = fakeSink();
-    const b = fakeSink();
     await room.join(claimsFor("alice", "w1", "owner"), a);
-    await room.join(claimsFor("bob", "w1"), b);
     const alice = room.engine.state.players.get("alice")!;
     const pose = { x: alice.position.x, y: alice.position.y, z: alice.position.z, yaw: 0, pitch: 0 };
     const tick = () => (room as unknown as { tick(dt: number): void }).tick(0.05);
@@ -834,7 +837,7 @@ describe("melee lag compensation (view-stamped attacks)", () => {
     // A 20-attack burst inside one second: only 12 swings make it through.
     for (let i = 0; i < 20; i += 1) await room.handleMessage("alice", { t: "cmd", d: "overworld", seq: i + 1, cmd: { type: "attack" }, pose });
     tick();
-    const swings = b
+    const swings = a
       .messagesOf("tick")
       .at(-1)
       ?.ev.filter((e) => e.type === "attackSwung").length;
@@ -845,7 +848,7 @@ describe("melee lag compensation (view-stamped attacks)", () => {
     await room.handleMessage("alice", { t: "cmd", d: "overworld", seq: 99, cmd: { type: "attack" }, pose });
     tick();
     expect(
-      b
+      a
         .messagesOf("tick")
         .at(-1)
         ?.ev.filter((e) => e.type === "attackSwung").length
@@ -1148,7 +1151,7 @@ describe("dimension shards (the nether online)", () => {
     const persistence = createMemoryPersistence();
     const record = await persistence.loadWorld("w-linger");
     let clock = 0;
-    const room = new Room(record!, persistence, () => clock);
+    const room = new Room(record!, persistence, () => clock, { worldSize: WORLD });
     const a = fakeSink();
     await room.join(claimsFor("alice", "w-linger", "owner"), a);
     const tick = tickOf(room);
@@ -1197,7 +1200,7 @@ describe("dimension shards (the nether online)", () => {
   test("a room persisted while everyone was in the nether still boots its overworld shard as the OVERWORLD", async () => {
     const persistence = createMemoryPersistence();
     const record = await persistence.loadWorld("w-boot");
-    const room = new Room(record!, persistence, () => 0);
+    const room = new Room(record!, persistence, () => 0, { worldSize: WORLD });
     const tick = tickOf(room);
     await room.join(claimsFor("alice", "w-boot", "owner"), fakeSink());
     const portal = room.engine.ensureArrival({ x: 100, y: 40, z: 100 });
@@ -1207,7 +1210,7 @@ describe("dimension shards (the nether online)", () => {
     const stored = await persistence.loadWorld("w-boot");
     expect(stored!.save!.players[0]?.dimension).toBe("nether");
     // …and the reboot must not let that slice pick the anchor shard's dimension.
-    const reboot = new Room(stored!, persistence, () => 0);
+    const reboot = new Room(stored!, persistence, () => 0, { worldSize: WORLD });
     expect(reboot.engine.state.dimension).toBe("overworld");
     // The rejoin still lands them in the nether, via the shard machinery.
     const a2 = fakeSink();
@@ -1257,7 +1260,7 @@ describe("room persistence", () => {
   // crash used to drop every bit of it since the last block edit.
   test("an occupied room persists on the interval with no block edit in sight", async () => {
     const persistence = createMemoryPersistence();
-    const room = new Room((await persistence.loadWorld("w-interval"))!, persistence, () => 0);
+    const room = new Room((await persistence.loadWorld("w-interval"))!, persistence, () => 0, { worldSize: WORLD });
     await room.join(claimsFor("alice", "w-interval", "owner"), fakeSink());
     await room.persist(); // join marked dirty; bank that and start clean
 
@@ -1273,7 +1276,7 @@ describe("room persistence", () => {
 
   test("an empty, clean room doesn't rewrite itself every interval", async () => {
     const persistence = createMemoryPersistence();
-    const room = new Room((await persistence.loadWorld("w-idle"))!, persistence, () => 0);
+    const room = new Room((await persistence.loadWorld("w-idle"))!, persistence, () => 0, { worldSize: WORLD });
     await room.persist();
 
     let writes = 0;
@@ -1291,7 +1294,7 @@ describe("room persistence", () => {
 
   test("overlapping persists coalesce into one in-flight store plus one follow-up", async () => {
     const persistence = createMemoryPersistence();
-    const room = new Room((await persistence.loadWorld("w-coalesce"))!, persistence, () => 0);
+    const room = new Room((await persistence.loadWorld("w-coalesce"))!, persistence, () => 0, { worldSize: WORLD });
 
     const started: Array<() => void> = [];
     persistence.storeWorld = () => new Promise<void>((resolve) => started.push(resolve));
@@ -1316,7 +1319,7 @@ describe("room persistence", () => {
   // landed DURING the write — swallowing it until some later block edit.
   test("a mutation during a store stays dirty", async () => {
     const persistence = createMemoryPersistence();
-    const room = new Room((await persistence.loadWorld("w-midwrite"))!, persistence, () => 0);
+    const room = new Room((await persistence.loadWorld("w-midwrite"))!, persistence, () => 0, { worldSize: WORLD });
     await room.persist();
 
     let release: () => void = () => {};
@@ -1335,7 +1338,7 @@ describe("room persistence", () => {
   // room stays dirty for the next retry.
   test("an interval persist that fails is caught and leaves the room dirty for retry", async () => {
     const persistence = createMemoryPersistence();
-    const room = new Room((await persistence.loadWorld("w-fail"))!, persistence, () => 0);
+    const room = new Room((await persistence.loadWorld("w-fail"))!, persistence, () => 0, { worldSize: WORLD });
     await room.join(claimsFor("alice", "w-fail", "owner"), fakeSink());
     await room.persist(); // bank the join, start clean
     persistence.storeWorld = () => Promise.reject(new Error("db down"));
@@ -1361,7 +1364,7 @@ describe("room persistence", () => {
   // a change made in that window (an XP gain) never reached the snapshot.
   test("terminal shutdown quiesces the room before its final persist", async () => {
     const persistence = createMemoryPersistence();
-    const room = new Room((await persistence.loadWorld("w-quiesce"))!, persistence, () => 0);
+    const room = new Room((await persistence.loadWorld("w-quiesce"))!, persistence, () => 0, { worldSize: WORLD });
     await room.join(claimsFor("alice", "w-quiesce", "owner"), fakeSink());
     expect(room.playerCount()).toBe(1);
 

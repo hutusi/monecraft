@@ -98,7 +98,7 @@ describe("tryTameAimedMob", () => {
     ).toBe(false);
     expect(countsById(wrong.inventory).get("wheat") ?? 0).toBe(1);
 
-    const ownedWolf = mobInFront("wolf", { owner: "player", faction: "ally" });
+    const ownedWolf = mobInFront("wolf", { owner: "local", faction: "ally" });
     const owned = makeState(inventory([["bone", 1]]), ownedWolf);
     expect(
       tryTameAimedMob(
@@ -114,7 +114,7 @@ describe("tryTameAimedMob", () => {
 
 describe("tryToggleSitPet", () => {
   test("toggles sit on your own pet and fires the event", () => {
-    const pet = mobInFront("wolf", { owner: "player", faction: "ally" });
+    const pet = mobInFront("wolf", { owner: "local", faction: "ally" });
     const state = makeState(inventory([["diamond_sword", 1]]), pet);
     const events: GameEvent[] = [];
 
@@ -126,7 +126,14 @@ describe("tryToggleSitPet", () => {
     expect(pet.sitting).toBe(false); // toggles back
   });
 
-  test("declines a mob you don't own", () => {
+  test("declines someone else's pet", () => {
+    const pet = mobInFront("wolf", { owner: "a friend", faction: "ally" });
+    const state = makeState(inventory([["diamond_sword", 1]]), pet);
+    expect(tryToggleSitPet(state, state, () => {})).toBe(false);
+    expect(pet.sitting).toBeUndefined();
+  });
+
+  test("declines a mob nobody owns", () => {
     const wild = mobInFront("wolf");
     const state = makeState(inventory([["diamond_sword", 1]]), wild);
     expect(tryToggleSitPet(state, state, () => {})).toBe(false);
@@ -134,7 +141,7 @@ describe("tryToggleSitPet", () => {
   });
 
   test("declines while holding the pet's breeding treat (so a breed attempt doesn't flip sitting)", () => {
-    const pet = mobInFront("wolf", { owner: "player", faction: "ally" });
+    const pet = mobInFront("wolf", { owner: "local", faction: "ally" });
     const state = makeState(inventory([["bone", 1]]), pet); // bone is the wolf's breed/tame treat
     expect(tryToggleSitPet(state, state, () => {})).toBe(false);
     expect(pet.sitting).toBeUndefined();

@@ -10,12 +10,12 @@ import {
   type PlayerId,
   type PlayerState
 } from "@/lib/game/engine/state";
+import { closePanels, hasWorldPanel } from "@/lib/game/engine/players";
 import { TICK_SECONDS } from "@/lib/game/engine/tickDriver";
 import { adjustSlotCount } from "@/lib/game/inventory";
 import { BlockId } from "@/lib/world";
-import { restoreEffects, restoreEquippedArmor, restoreInventorySlots, restoreSelectedSlot } from "@/lib/game/save";
-import { MOB_TEMPLATES, mobHalfHeight } from "@/lib/game/mobs";
-import { FACTION_BY_KIND } from "@/lib/game/mobs";
+import { readContainers, restoreEffects, restoreEquippedArmor, restoreInventorySlots, restoreSelectedSlot } from "@/lib/game/save";
+import { FACTION_BY_KIND, MOB_TEMPLATES, mobHalfHeight } from "@/lib/game/mobs";
 import type { DimensionId, MobKind, VehicleKind } from "@/lib/game/types";
 import { createClockSync } from "./clock";
 import { createPredictionLedger, type PredictionRefund } from "./prediction";
@@ -331,7 +331,11 @@ export async function connectNetworkSession(
   // Reinstalled on every replica rebuild (dimension travel).
   const routeDispatch = (command: Command) => {
     if (LOCAL_COMMANDS.has(command.type)) {
+      const hadWorldPanel = hasWorldPanel(self);
       engine.dispatch(command, playerId);
+      // The server opened that panel and holds the player still behind it
+      // until it hears they closed it.
+      if (hadWorldPanel && !hasWorldPanel(self)) sendCmd({ type: "closePanels" });
       return;
     }
     if (command.type === "selectSlot") engine.dispatch(command, playerId); // optimistic
@@ -473,10 +477,7 @@ export async function connectNetworkSession(
     state.dayClock = sync.dayClock;
     serverTickTimeMs = sync.tick * TICK_SECONDS * 1000;
     state.containers.clear();
-    for (const entry of sync.blockEntities) {
-      const restored = restoreInventorySlots({ id: "container", inventorySlots: entry.slots });
-      if (restored) state.containers.set(entry.index, restored);
-    }
+    for (const { index, slots } of readContainers(sync)) state.containers.set(index, slots);
     state.lootedWorldgenChests = new Set(sync.lootedChests);
     state.mobs = [];
     mobBuffers.clear();
@@ -594,7 +595,19 @@ export async function connectNetworkSession(
     if (delta.hunger !== undefined) self.hunger = delta.hunger;
     if (delta.oxygen !== undefined) self.oxygen = delta.oxygen;
     if (delta.xp !== undefined) self.xp = delta.xp;
-    if (delta.isDead !== undefined) self.isDead = delta.isDead;
+    if (delta.isDead !== undefined) {
+      if (delta.isDead && !self.isDead) closePanels(self); // as the server did; it doesn't know about their own inventory screen
+      self.isDead = delta.isDead;
+    }
+    if (delta.panel) {
+      self.inventoryOpen = true;
+      self.advancementsOpen = false;
+      self.craftingStation = delta.panel.station;
+      self.activeVillagerProfession = delta.panel.profession;
+      self.openContainerIndex = delta.panel.container;
+    } else if (delta.panel === null && hasWorldPanel(self)) {
+      closePanels(self); // only what the server opened: their own inventory stays up
+    }
     if (delta.respawnSeconds !== undefined) self.respawnTimer = delta.respawnSeconds;
     if (delta.gameMode !== undefined) self.gameMode = delta.gameMode as never;
     if (delta.sleeping !== undefined) self.sleeping = delta.sleeping;
@@ -820,8 +833,7 @@ export async function connectNetworkSession(
         return;
       }
       case "container": {
-        const restored = restoreInventorySlots({ id: "container", inventorySlots: message.slots });
-        if (restored) state.containers.set(message.index, restored);
+        for (const { index, slots } of readContainers({ blockEntities: [message] })) state.containers.set(index, slots);
         return;
       }
       case "chat":

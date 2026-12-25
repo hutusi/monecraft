@@ -1,0 +1,402 @@
+import { afterEach, describe, expect, setDefaultTimeout, test } from "bun:test";
+import { BlockId } from "@/lib/world";
+import { CHEST_SLOTS, EYE_HEIGHT } from "@/lib/game/config";
+import { CONTAINER_SLOT_BASE } from "@/lib/game/engine/commands";
+import { EVENT_SCOPE } from "@/lib/game/engine/eventScope";
+import { pushMob } from "@/lib/game/engine/systems/spawnDirector";
+import { ARMOR_SLOTS, createEmptySlot, createSlot, ITEM_DEFS } from "@/lib/game/items";
+import { TRADES, tradeProfession } from "@/lib/game/trades";
+import type { InventorySlot } from "@/lib/game/types";
+import { drainEvents, openOnlineRoom, tickRoom, type OnlinePlayer, type OnlineRoom } from "./testSupport";
+
+/**
+ * What only shows with both real halves: real sessions on a real room
+ * (testSupport.ts). `here` is a player as their own screen has them, `there` the
+ * same player on the server.
+ */
+setDefaultTimeout(60_000);
+
+let online: OnlineRoom;
+afterEach(() => online?.close());
+
+/** Puts `block` in front of the player at eye height, with a clear line to it, and faces them at it. */
+async function standBefore(player: OnlinePlayer, block: BlockId): Promise<number> {
+  const { state } = online.room.engine;
+  const { x, y, z } = player.there.position;
+  const [bx, by, bz] = [Math.floor(x), Math.floor(y + EYE_HEIGHT), Math.floor(z)];
+  for (const dy of [-1, 0]) for (const dz of [0, -1, -2]) state.blockChanges.set(bx, by + dy, bz + dz, BlockId.Air);
+  state.blockChanges.set(bx, by, bz - 2, block);
+  await online.exchange();
+  face(player);
+  return state.world.index(bx, by, bz - 2);
+}
+
+function face(player: OnlinePlayer): void {
+  player.here.yaw = 0; // looking down -Z
+  player.here.pitch = 0;
+}
+
+/** Their inventory with these in its first slots. */
+const holding = (player: OnlinePlayer, ...slots: InventorySlot[]) => [...slots, ...player.there.inventory.slice(slots.length)];
+
+/** Right-click whatever they face, empty-handed. */
+async function rightClick(player: OnlinePlayer): Promise<void> {
+  player.session.dispatch({ type: "placeBlock" });
+  await online.exchange();
+}
+
+/** What their HUD shows once their next frame is drawn. */
+function screenOf(player: OnlinePlayer) {
+  player.session.engine.step(0);
+  return player.session.engine.getSnapshot();
+}
+
+const press = (player: OnlinePlayer) => player.session.dispatch({ type: "toggleInventory" }); // the inventory key
+
+function expectNothingOpen(player: OnlinePlayer): void {
+  for (const side of [player.here, player.there]) {
+    expect(side).toMatchObject({ inventoryOpen: false, craftingStation: null, activeVillagerProfession: null, openContainerIndex: null });
+  }
+}
+
+/** The proof that they aren't stuck: the server lets them swing. */
+async function expectCanAct(player: OnlinePlayer): Promise<void> {
+  online.room.engine.consumeEvents();
+  let swung = false;
+  const engine = online.room.engine as unknown as { emit(event: { type: string }, actor?: string): void };
+  const emit = engine.emit;
+  engine.emit = (event, actor) => {
+    if (event.type === "attackSwung") swung = true;
+    emit(event, actor);
+  };
+  player.session.dispatch({ type: "attack" });
+  await online.exchange();
+  engine.emit = emit;
+  expect(swung).toBe(true);
+}
+
+describe("chests online", () => {
+  test("a chest opens with what is in it, and closing it lets go", async () => {
+    online = await openOnlineRoom();
+    const alice = await online.join("alice", "owner");
+    const chest = await standBefore(alice, BlockId.Chest);
+    const slots = Array.from({ length: CHEST_SLOTS }, () => createEmptySlot());
+    slots[3] = createSlot("emerald", 5);
+    online.room.engine.state.containers.set(chest, slots);
+
+    await rightClick(alice);
+    expect(alice.here).toMatchObject({ inventoryOpen: true, openContainerIndex: chest, craftingStation: null });
+    const shown = screenOf(alice).container!;
+    expect(shown).toHaveLength(CHEST_SLOTS); // not padded to the size of an inventory
+    expect(shown[3]).toMatchObject({ id: "emerald", count: 5 });
+
+    press(alice);
+    await online.exchange();
+    expectNothingOpen(alice);
+    await expectCanAct(alice);
+  });
+
+  test("an empty chest opens too", async () => {
+    online = await openOnlineRoom();
+    const alice = await online.join("alice", "owner");
+    await standBefore(alice, BlockId.Chest);
+    await rightClick(alice);
+    expect(screenOf(alice).container).toHaveLength(CHEST_SLOTS);
+  });
+
+  test("two players in one chest see each other's moves", async () => {
+    online = await openOnlineRoom();
+    const alice = await online.join("alice", "owner");
+    const bob = await online.join("bob");
+    const chest = await standBefore(alice, BlockId.Chest);
+    face(bob);
+    bob.there.position.copy(alice.there.position);
+    bob.here.position.copy(alice.there.position);
+    alice.there.inventory = holding(alice, createSlot("emerald", 5));
+    await rightClick(alice);
+    await rightClick(bob);
+    expect(bob.here.openContainerIndex).toBe(chest);
+
+    alice.session.dispatch({ type: "moveStack", from: 0, to: CONTAINER_SLOT_BASE + 7 });
+    await online.exchange();
+    for (const player of [alice, bob]) expect(screenOf(player).container![7]).toMatchObject({ id: "emerald", count: 5 });
+    expect(alice.here.inventory[0].id).toBeNull();
+
+    const free = bob.here.inventory.findIndex((slot) => slot.id === null);
+    bob.session.dispatch({ type: "moveStack", from: CONTAINER_SLOT_BASE + 7, to: free });
+    await online.exchange();
+    expect(bob.here.inventory[free]).toMatchObject({ id: "emerald", count: 5 });
+    for (const player of [alice, bob]) expect(screenOf(player).container![7].id).toBeNull();
+  });
+
+  test("closing a chest and opening it again before the server's next tick still shows it", async () => {
+    online = await openOnlineRoom();
+    const alice = await online.join("alice", "owner");
+    const chest = await standBefore(alice, BlockId.Chest);
+    await rightClick(alice);
+    press(alice);
+    await rightClick(alice); // one tick for both
+    expect(alice.there.openContainerIndex).toBe(chest);
+    expect(alice.here).toMatchObject({ inventoryOpen: true, openContainerIndex: chest });
+  });
+
+  test("a chest closed while the server is still announcing it stays closed", async () => {
+    online = await openOnlineRoom();
+    const alice = await online.join("alice", "owner");
+    await standBefore(alice, BlockId.Chest);
+    await rightClick(alice);
+    // A full delta, as after a stalled connection, says the chest is open and is still on its way…
+    (online.room as unknown as { clients: Map<string, { shadow: unknown }> }).clients.get("alice")!.shadow = null;
+    tickRoom(online.room);
+    press(alice); // …when she closes it.
+    await online.exchange(2);
+    expectNothingOpen(alice);
+  });
+
+  test("a chest that is broken or blown up closes for whoever had it open", async () => {
+    online = await openOnlineRoom();
+    const alice = await online.join("alice", "owner");
+    await standBefore(alice, BlockId.Chest);
+    await rightClick(alice);
+    const { state } = online.room.engine;
+    const { x, y, z } = alice.there.position;
+    state.blockChanges.set(Math.floor(x), Math.floor(y + EYE_HEIGHT), Math.floor(z) - 2, BlockId.Air);
+    await online.exchange();
+    expectNothingOpen(alice);
+    await expectCanAct(alice);
+  });
+
+  test("dying closes the chest, and the player can act once respawned", async () => {
+    online = await openOnlineRoom();
+    const alice = await online.join("alice", "owner");
+    await standBefore(alice, BlockId.Chest);
+    await rightClick(alice);
+    (online.room.engine as unknown as { damageEnvironmental(p: unknown, n: number): void }).damageEnvironmental(alice.there, 99);
+    await online.exchange();
+    expect(alice.here.isDead).toBe(true);
+    expectNothingOpen(alice);
+    alice.session.dispatch({ type: "respawn" });
+    await online.exchange(2);
+    expect(alice.here.isDead).toBe(false);
+    await expectCanAct(alice);
+  });
+
+  test("a reconnect with a chest open leaves neither side holding it", async () => {
+    online = await openOnlineRoom();
+    const alice = await online.join("alice", "owner");
+    await standBefore(alice, BlockId.Chest);
+    await rightClick(alice);
+    // What a rejoin amounts to: a fresh seat, and a full sync to the old replica.
+    const slice = online.room.engine.removePlayer("alice");
+    online.room.engine.addPlayer({ id: "alice", restore: slice });
+    alice.session.dispatch({ type: "respawn" }); // anything to have traffic
+    await online.room.handleMessage("alice", { t: "resync" });
+    await online.exchange();
+    expectNothingOpen(alice);
+  });
+});
+
+describe("the player's own inventory online", () => {
+  test("stays open through ticks and syncs that say nothing is open", async () => {
+    online = await openOnlineRoom();
+    const alice = await online.join("alice", "owner");
+    press(alice);
+    await online.room.handleMessage("alice", { t: "resync" }); // the full delta after it carries `panel: null`
+    await online.exchange(2);
+    expect(alice.here.inventoryOpen).toBe(true);
+    expect(alice.there.inventoryOpen).toBe(false); // the server only knows what it opened
+  });
+});
+
+describe("stations online", () => {
+  for (const [name, block, station] of [
+    ["furnace", BlockId.Furnace, "furnace"],
+    ["brewing stand", BlockId.BrewingStand, "brewing"],
+    ["enchanting table", BlockId.EnchantingTable, "enchanting"],
+    ["anvil", BlockId.Anvil, "anvil"],
+    ["grindstone", BlockId.Grindstone, "grindstone"]
+  ] as const) {
+    test(`the ${name} opens its panel and closes again`, async () => {
+      online = await openOnlineRoom();
+      const alice = await online.join("alice", "owner");
+      await standBefore(alice, block);
+      await rightClick(alice);
+      expect(alice.here).toMatchObject({ inventoryOpen: true, craftingStation: station });
+      press(alice);
+      await online.exchange();
+      expectNothingOpen(alice);
+      await expectCanAct(alice);
+    });
+  }
+
+  test("the advancements screen replaces an open station on both sides", async () => {
+    online = await openOnlineRoom();
+    const alice = await online.join("alice", "owner");
+    await standBefore(alice, BlockId.Furnace);
+    await rightClick(alice);
+    alice.session.dispatch({ type: "toggleAdvancements" });
+    await online.exchange();
+    expectNothingOpen(alice);
+    expect(alice.here.advancementsOpen).toBe(true);
+  });
+
+  test("a villager opens with their own trades, and a trade goes through", async () => {
+    online = await openOnlineRoom();
+    const alice = await online.join("alice", "owner");
+    await standBefore(alice, BlockId.Air);
+    const { state } = online.room.engine;
+    const { x, y, z } = alice.there.position;
+    pushMob(state, "villager", false, x, y, z - 2, () => 0.5);
+    const villager = state.mobs.at(-1)!;
+    const trade = TRADES[0];
+    villager.profession = tradeProfession(trade.id)!;
+    alice.there.inventory = holding(alice, ...trade.cost.map(({ slotId, count }) => createSlot(slotId, count)));
+
+    alice.session.dispatch({ type: "placeBlock" });
+    await online.exchange();
+    expect(alice.here).toMatchObject({ inventoryOpen: true, craftingStation: "villager", activeVillagerProfession: villager.profession });
+    alice.session.dispatch({ type: "craft", recipeId: trade.id });
+    await online.exchange();
+    expect(alice.here.inventory.some((slot) => slot.id === trade.result.slotId)).toBe(true);
+    press(alice);
+    await online.exchange();
+    expectNothingOpen(alice);
+    await expectCanAct(alice);
+  });
+});
+
+describe("whose event it is", () => {
+  test("opening, dying and respawning are heard by the player they happen to and nobody else", async () => {
+    online = await openOnlineRoom();
+    const alice = await online.join("alice", "owner");
+    const bob = await online.join("bob");
+    await standBefore(alice, BlockId.Chest);
+    drainEvents(alice);
+    drainEvents(bob);
+    await rightClick(alice);
+    (online.room.engine as unknown as { damageEnvironmental(p: unknown, n: number): void }).damageEnvironmental(alice.there, 99);
+    await online.exchange();
+    alice.session.dispatch({ type: "respawn" });
+    await online.exchange(2);
+
+    const personal = (player: OnlinePlayer) =>
+      drainEvents(player)
+        .filter((event) => EVENT_SCOPE[event.type] === "personal")
+        .map((event) => `${event.type}@${event.playerId}`);
+    expect(personal(alice)).toEqual(expect.arrayContaining(["openedContainer@alice", "died@alice", "respawned@alice"]));
+    expect(personal(bob)).toEqual([]);
+  });
+
+  test("what happens in the world still reaches everyone", async () => {
+    online = await openOnlineRoom();
+    const alice = await online.join("alice", "owner");
+    const bob = await online.join("bob");
+    await standBefore(alice, BlockId.DoorNorthUpper);
+    const { x, y, z } = alice.there.position;
+    online.room.engine.state.blockChanges.set(Math.floor(x), Math.floor(y + EYE_HEIGHT) - 1, Math.floor(z) - 2, BlockId.DoorNorthLower);
+    drainEvents(bob);
+    await rightClick(alice);
+    expect(drainEvents(bob)).toContainEqual(expect.objectContaining({ type: "doorToggled", playerId: "alice" }));
+  });
+
+  test("a friend's catch is a splash on the water, not a tug on your own rod", async () => {
+    online = await openOnlineRoom();
+    const alice = await online.join("alice", "owner");
+    const bob = await online.join("bob");
+    drainEvents(bob);
+    const bobber = alice.there.position.clone().setZ(alice.there.position.z - 2);
+    online.room.engine.state.blockChanges.set(Math.floor(bobber.x), Math.floor(bobber.y) - 1, Math.floor(bobber.z), BlockId.Water);
+    alice.there.inventory = holding(alice, createSlot("fishing_rod", 1));
+    alice.there.selectedSlot = 0;
+    alice.there.fishing = { position: bobber, timer: 0, biting: false }; // about to bite
+    await online.exchange();
+    const fishing = (player: OnlinePlayer) => drainEvents(player).flatMap((event) => (event.type.startsWith("fishing") ? [event.type] : []));
+    expect(fishing(alice)).toEqual(["fishingBite", "fishingSplash"]);
+    expect(fishing(bob)).toEqual(["fishingSplash"]);
+  });
+
+  // Filtering goes by the player id, so a personal event without one would still reach everyone.
+  test("every personal event of a busy minute names its player", async () => {
+    online = await openOnlineRoom();
+    const alice = await online.join("alice", "owner");
+    const { room } = online;
+    const seen: Array<{ type: keyof typeof EVENT_SCOPE; playerId?: string }> = [];
+    const engine = room.engine as unknown as { events: typeof seen; damageEnvironmental(p: unknown, n: number): void };
+    const drain = room.engine.consumeEvents.bind(room.engine);
+    room.engine.consumeEvents = () => {
+      const events = drain();
+      seen.push(...(events as typeof seen));
+      return events;
+    };
+    alice.there.inventory = holding(alice, createSlot("bread", 3), createSlot("wood", 4));
+    alice.there.hunger = 5;
+    const run = (command: Parameters<typeof room.engine.dispatch>[0]) => room.engine.dispatch(command, "alice");
+    run({ type: "eatFood" });
+    run({ type: "craft", recipeId: "planks" });
+    run({ type: "attack" });
+    engine.damageEnvironmental(alice.there, 1);
+    engine.damageEnvironmental(alice.there, 99);
+    tickRoom(room, 80); // through the respawn countdown
+    const personal = seen.filter((event) => EVENT_SCOPE[event.type] === "personal");
+    for (const type of ["ateFood", "attackSwung", "playerHurt", "died", "respawned"] as const) expect(personal.map((event) => event.type)).toContain(type);
+    expect(personal.filter((event) => event.playerId === undefined)).toEqual([]);
+  });
+});
+
+describe("one player's doings leave the others alone", () => {
+  test("a respawn takes back only that player's thrown spears", async () => {
+    online = await openOnlineRoom();
+    const alice = await online.join("alice", "owner");
+    const bob = await online.join("bob");
+    const { state } = online.room.engine;
+    const spear = (id: number, owner: string) => ({
+      id,
+      itemId: "stone_spear",
+      position: alice.there.position.clone().setY(120),
+      velocity: alice.there.velocity.clone(),
+      damage: 1,
+      age: 0,
+      owner,
+      stuckTimer: null
+    });
+    state.thrownSpears = [spear(1, "alice"), spear(2, "bob")];
+    alice.there.isDead = true;
+    alice.there.respawnTimer = 0;
+    tickRoom(online.room);
+    expect(state.thrownSpears.map((s) => s.owner)).toEqual([bob.id]);
+  });
+
+  test("only its owner can tell a pet to sit", async () => {
+    online = await openOnlineRoom();
+    const alice = await online.join("alice", "owner");
+    const bob = await online.join("bob");
+    await standBefore(alice, BlockId.Air);
+    const { state } = online.room.engine;
+    const { x, y, z } = alice.there.position;
+    pushMob(state, "wolf", false, x, y + 1, z - 2, () => 0.5);
+    const wolf = state.mobs.at(-1)!;
+    wolf.owner = "alice";
+    wolf.faction = "ally";
+    bob.there.position.copy(alice.there.position);
+    for (const player of [alice, bob]) Object.assign(player.there, { yaw: 0, pitch: 0 });
+
+    online.room.engine.dispatch({ type: "placeBlock" }, "bob");
+    expect(wolf.sitting ?? false).toBe(false);
+    online.room.engine.dispatch({ type: "placeBlock" }, "alice");
+    expect(wolf.sitting).toBe(true);
+  });
+
+  test("every worn piece comes off, whatever slot it is in", async () => {
+    online = await openOnlineRoom();
+    const alice = await online.join("alice", "owner");
+    for (const slot of ARMOR_SLOTS) {
+      const piece = ITEM_DEFS.find((item) => item.armorSlot === slot)!;
+      alice.there.equippedArmor = { ...alice.there.equippedArmor, [slot]: createSlot(piece.id, 1) };
+    }
+    await online.exchange();
+    expect(ARMOR_SLOTS.every((slot) => alice.here.equippedArmor[slot] !== null)).toBe(true);
+    for (const slot of ARMOR_SLOTS) alice.session.dispatch({ type: "unequipArmor", slot });
+    await online.exchange();
+    expect(ARMOR_SLOTS.filter((slot) => alice.here.equippedArmor[slot] !== null)).toEqual([]);
+  });
+});

@@ -587,6 +587,22 @@ describe("chests", () => {
     expect(engine.getSnapshot().container).toHaveLength(CHEST_SLOTS);
   });
 
+  test("dying closes the chest you had open, so the respawned player can play on", () => {
+    const engine = makeEngine();
+    calmDaytime(engine);
+    run(engine, 0.5);
+    const { idx } = aimDownAtFloor(engine);
+    engine.state.blockChanges.set(...indexToXYZ(engine.state, idx), BlockId.Chest);
+    engine.dispatch({ type: "placeBlock" });
+    expect(engine.state.openContainerIndex).toBe(idx);
+
+    engine.state.hearts = 1;
+    engine.state.player.position.y = -10; // into the void
+    run(engine, 2);
+    expect(engine.state.isDead).toBe(true);
+    expect(engine.state).toMatchObject({ inventoryOpen: false, openContainerIndex: null, craftingStation: null });
+  });
+
   test("moveStack moves an item between inventory and the open chest, and back", () => {
     const engine = makeEngine();
     const idx = 5000;
