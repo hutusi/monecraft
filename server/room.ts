@@ -333,35 +333,57 @@ export class Room {
    * same machinery leave/join use); position is replaced by the target-side
    * arrival portal, latched so they don't immediately bounce back. Mobs
    * (pets included) and vehicles stay behind — they are dimension state.
+   *
+   * A trip that fails is the traveler's alone: it neither fails the tick nor
+   * costs them anything. What is likeliest to fail (booting the target world,
+   * building the portal) runs before they are touched, so they simply stay. From
+   * there until they are seated, their slice sits with the offline players, where
+   * a save and a rejoin both look.
    */
   private travelPlayer(playerId: string, from: DimensionShard, target: DimensionId, anchor: { x: number; y: number; z: number }): void {
     const conn = this.clients.get(playerId);
     if (!conn || conn.dimension !== from.dimension) return; // left or already handed off
-    const slice = from.engine.removePlayer(playerId);
-    if (!slice) return;
-    const shard = this.ensureShard(target);
-    const player = shard.engine.addPlayer({ id: playerId, restore: slice });
-    const pos = shard.engine.ensureArrival(anchor);
+    try {
+      const shard = this.ensureShard(target);
+      const arrival = shard.engine.ensureArrival(anchor);
+      const slice = from.engine.removePlayer(playerId);
+      if (!slice) return;
+      this.offlinePlayers.set(playerId, slice);
+      const player = shard.engine.addPlayer({ id: playerId, restore: slice });
+      this.offlinePlayers.delete(playerId);
+      this.arrive(conn, shard, player, arrival);
+    } catch (error) {
+      console.error(`room ${this.worldId}: ${playerId}'s trip to the ${target} failed:`, error);
+      if (from.engine.state.players.has(playerId)) return; // never left
+      conn.sink.close(1011, "travel failed"); // retryable: rejoining seats them from the slice
+      this.leave(playerId);
+    }
+  }
+
+  /** The traveler is seated in the target engine: put them in the portal and tell everyone. */
+  private arrive(conn: ClientConn, shard: DimensionShard, player: PlayerState, pos: { x: number; y: number; z: number }): void {
     player.position.set(pos.x + 0.5, pos.y, pos.z + 0.5);
     player.velocity.set(0, 0, 0);
     player.onGround = false;
     // Arriving INSIDE a portal: latch the dwell or the return trip fires in 3s.
     player.timers.portalLatched = true;
     player.timers.portalDwellSeconds = 0;
-    conn.dimension = target;
+    conn.dimension = shard.dimension;
     conn.shadow = null; // full SelfDelta next tick
     conn.lastPoseTick = this.tickCount;
     this.dirtySinceStore = true;
     this.sendTravelSync(conn, shard);
-    this.broadcast({ t: "playerDim", id: playerId, dimension: target });
+    this.broadcast({ t: "playerDim", id: conn.playerId, dimension: shard.dimension });
   }
 
   /** `dim` first (the client swaps its replica), then the target worldSync. Tick frames are withheld until the sync is on the wire. */
   private sendTravelSync(conn: ClientConn, shard: DimensionShard): void {
     conn.pendingDimensionSync = true;
     conn.sink.send(encodeServerMessage({ t: "dim", dimension: shard.dimension, tick: this.tickCount, dayClock: shard.engine.state.dayClock }));
-    const sync = this.buildWorldSync(shard);
-    void gzipWorldSync(sync)
+    // Packed right here, before the world moves on; async only so that a sync
+    // that can't even be built takes the same way out as one that can't be sent.
+    const packed = (async () => gzipWorldSync(this.buildWorldSync(shard)))();
+    void packed
       .then((bytes) => {
         this.bytesOut += bytes.length;
         conn.sink.send(bytes);

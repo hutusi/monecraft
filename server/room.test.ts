@@ -794,8 +794,96 @@ describe("dimension shards (the nether online)", () => {
     for (let i = 0; i < 70 && shardsOf(room).get("overworld")!.engine.state.players.has(playerId); i += 1) tick();
   }
 
+  const guardedTickOf = (room: Room) => () =>
+    (room as unknown as { guardedTick(dt: number, onFault: () => void): void }).guardedTick(0.05, () => {
+      throw new Error("the room was given up on");
+    });
   const savedPlayer = async (persistence: ReturnType<typeof createMemoryPersistence>, worldId: string, id: string) =>
     (await parseSaveBlob(persistence.blobs.get(worldId)!)).players.filter((player) => player.id === id);
+
+  // The handoff takes the player out of one engine and seats them in another.
+  // Whatever fails in between, they must be somewhere a save will find them.
+  test.each(["boot", "ensureArrival", "addPlayer"] as const)(
+    "a trip that fails at %s costs the traveler nothing",
+    async (failing) => {
+      const worldId = `w-trip-${failing}`;
+      const { room, persistence } = await makeRoom(worldId);
+      const alice = fakeSink();
+      const bob = fakeSink();
+      await room.join(claimsFor("alice", worldId, "owner"), alice);
+      await room.join(claimsFor("bob", worldId), bob);
+      room.engine.state.difficulty = "peaceful";
+      room.engine.state.players.get("alice")!.xp = 4242;
+      const inner = room as unknown as { failedTicks: number; makeShard(dimension: string, engine: object): unknown };
+      const makeShard = inner.makeShard.bind(room);
+      let failures = 0;
+      const fail = () => {
+        failures += 1;
+        throw new Error("no nether today");
+      };
+      inner.makeShard = (dimension, engine) => {
+        inner.makeShard = makeShard; // once
+        if (failing === "boot") return fail();
+        const methods = engine as Record<string, unknown>;
+        methods[failing] = () => {
+          delete methods[failing]; // back to the real one
+          fail();
+        };
+        return makeShard(dimension, engine);
+      };
+      const logged = spyOn(console, "error").mockImplementation(() => {});
+      try {
+        const tick = guardedTickOf(room);
+        const portal = room.engine.ensureArrival({ x: 100, y: 40, z: 100 });
+        room.engine.state.players.get("alice")!.position.set(portal.x + 0.5, portal.y, portal.z + 0.5);
+        let ticks = 0;
+        for (; ticks < 70 && failures === 0; ticks += 1) tick();
+        expect(failures).toBe(1);
+        expect(inner.failedTicks).toBe(0); // one player's trip, not everyone's tick
+        expect(bob.messagesOf("tick")).toHaveLength(ticks);
+
+        tick();
+        await room.persist();
+        expect(await savedPlayer(persistence, worldId, "alice")).toMatchObject([{ xp: 4242 }]);
+
+        const closed = alice.frames.some((f) => f.kind === "close" && f.code === 1011);
+        if (failing === "addPlayer") {
+          expect(closed).toBe(true); // already taken out: the client's own retry seats them again
+          expect(await room.join(claimsFor("alice", worldId, "owner"), fakeSink())).toBe(true);
+        } else expect(closed).toBe(false);
+        const player = room.engine.state.players.get("alice")!;
+        expect(player.xp).toBe(4242);
+
+        // Out of the portal and in again: this time it works.
+        player.position.set(portal.x + 5.5, portal.y + 20, portal.z + 5.5);
+        tick();
+        dwellThroughPortal(room, "alice", portal, tick);
+        expect(shardsOf(room).get("nether")!.engine.state.players.get("alice")?.xp).toBe(4242);
+        await room.persist();
+        expect(await savedPlayer(persistence, worldId, "alice")).toMatchObject([{ xp: 4242, dimension: "nether" }]);
+      } finally {
+        logged.mockRestore();
+      }
+    },
+    120_000
+  );
+
+  test("a traveler whose new world can't be sent is disconnected to try again, not left without updates", async () => {
+    const { room } = await makeRoom("w-nosync");
+    const alice = fakeSink();
+    await room.join(claimsFor("alice", "w-nosync", "owner"), alice);
+    const inner = room as unknown as { failedTicks: number; buildWorldSync(shard: unknown): WorldSync };
+    const build = inner.buildWorldSync.bind(room);
+    inner.buildWorldSync = () => {
+      inner.buildWorldSync = build;
+      throw new Error("can't be packed");
+    };
+    dwellThroughPortal(room, "alice", room.engine.ensureArrival({ x: 100, y: 40, z: 100 }), guardedTickOf(room));
+    await Bun.sleep(5);
+    expect(shardsOf(room).get("nether")!.engine.state.players.has("alice")).toBe(true);
+    expect(alice.frames.at(-1)).toEqual({ kind: "close", code: 1011 });
+    expect(inner.failedTicks).toBe(0);
+  });
 
   // A dropped connection is usually noticed by the client first: it is back
   // before the server has given up on the old socket.
