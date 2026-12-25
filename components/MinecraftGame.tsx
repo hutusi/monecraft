@@ -17,7 +17,7 @@ import TouchControls from "@/components/game/TouchControls";
 import TreasureCompass from "@/components/game/TreasureCompass";
 import VictoryScreen from "@/components/game/VictoryScreen";
 import XpBar from "@/components/game/XpBar";
-import { ANVIL_COMBINE_COST_LEVELS, ANVIL_RENAME_COST_LEVELS, ANVIL_REPAIR_COST_LEVELS, ENCHANT_COST_LEVELS } from "@/lib/game/config";
+import { HOTBAR_SLOTS, MAX_HEARTS, MAX_HUNGER, MAX_OXYGEN } from "@/lib/game/config";
 import type { Profile } from "@/lib/game/profiles";
 import type { SaveData } from "@/lib/game/types";
 import { useMinecraftGame } from "@/lib/game/useMinecraftGame";
@@ -44,90 +44,30 @@ type MinecraftGameProps = {
   onFirstFrame: () => void;
 };
 
+const NO_ADVANCEMENTS = { stats: [], unlocked: [] };
+
 export default function MinecraftGame({ world, profile, initialSave, online, onQuitToWorlds, onDeleteWorld, onReloadWorld, onFirstFrame }: MinecraftGameProps) {
   const {
     attachMount,
     attachMinimap,
+    snapshot,
+    actions,
+    controls,
+    saves,
     locked,
+    touchControls,
+    toast,
     rendererError,
     crash,
     graphicsLost,
-    gameMode,
-    difficulty,
-    hardcore,
-    gameOver,
-    giveCreativeItem,
-    setGameMode,
-    setDifficulty,
-    selectedSlot,
-    setSelectedSlot,
-    capsActive,
-    inventoryOpen,
-    advancementsOpen,
-    advancementState,
-    toggleAdvancements,
-    inventory,
-    equippedArmor,
-    armorPoints,
-    hearts,
-    hunger,
-    oxygen,
-    daylightPercent,
-    passiveCount,
-    hostileCount,
-    respawnSeconds,
-    paused,
-    sleeping,
-    craftingStation,
-    activeVillagerProfession,
-    container,
-    boss,
-    treasure,
-    victory,
-    activeEffects,
-    xpLevel,
-    xpProgress,
-    debugOpen,
-    debug,
-    saveMessage,
     audioSettings,
     updateAudioSettings,
-    skinId,
-    updateSkin,
-    hotbarSlots,
-    recipes,
-    maxHearts,
-    maxHunger,
-    maxOxygen,
-    canCraft,
-    craft,
-    enchant,
-    anvilCombine,
-    anvilRepair,
-    anvilRename,
-    grindstoneStrip,
-    swapInventorySlots,
-    moveStack,
-    toggleEquipArmor,
-    unequipArmor,
-    resumeNow,
-    respawnNow,
-    dismissVictory,
-    saveNow,
-    loadNow,
-    resetNow,
-    suppressUnmountSave,
-    touchControls,
-    engageControls,
-    isFlying,
-    pauseNow,
-    toggleInventory,
-    toggleCameraView,
-    clearControlKeys,
     touchMode,
     updateTouchMode,
-    unstuckNow
+    skinId,
+    updateSkin
   } = useMinecraftGame({ world, profile, initialSave, online, onReloadWorld, onFirstFrame });
+  const { inventory, selectedSlot, gameMode, hardcore, inventoryOpen, advancementsOpen, paused, respawnSeconds, gameOver, victory, sleeping } = snapshot;
 
   useEffect(() => {
     installUiTiles();
@@ -182,14 +122,20 @@ export default function MinecraftGame({ world, profile, initialSave, online, onQ
       <div ref={attachMount} className="game-canvas-wrap" />
       <div className="vignette" aria-hidden="true" />
 
-      {debugOpen ? (
-        <DebugOverlay debug={debug} passiveCount={passiveCount} hostileCount={hostileCount} daylightPercent={daylightPercent} net={online ?? null} />
+      {snapshot.debugOpen ? (
+        <DebugOverlay
+          debug={snapshot.debug}
+          passiveCount={snapshot.passiveCount}
+          hostileCount={snapshot.hostileCount}
+          daylightPercent={snapshot.daylightPercent}
+          net={online ?? null}
+        />
       ) : null}
 
       {showClickHint ? (
         touchControls ? (
           // On touch the hint doubles as the engagement surface: any tap starts play.
-          <button type="button" className="touch-tap-area" onPointerDown={engageControls}>
+          <button type="button" className="touch-tap-area" onPointerDown={controls.engage}>
             <span className="click-hint">Tap to play</span>
           </button>
         ) : (
@@ -201,19 +147,19 @@ export default function MinecraftGame({ world, profile, initialSave, online, onQ
         <TouchControls
           controls={touchControls}
           showEat={showEat}
-          isFlying={isFlying}
-          onPause={pauseNow}
-          onOpenInventory={toggleInventory}
-          onToggleCamera={toggleCameraView}
-          onDeactivate={clearControlKeys}
+          isFlying={snapshot.isFlying}
+          onPause={controls.pause}
+          onOpenInventory={controls.toggleInventory}
+          onToggleCamera={actions.toggleCameraView}
+          onDeactivate={controls.dropKeys}
         />
       ) : null}
 
-      <BossHealthBar boss={boss} />
+      <BossHealthBar boss={snapshot.boss} />
 
-      <TreasureCompass treasure={treasure} />
+      <TreasureCompass treasure={snapshot.treasure} />
 
-      <ActiveEffects effects={activeEffects} />
+      <ActiveEffects effects={snapshot.activeEffects} />
 
       {online && <ChatPanel session={online} locked={locked} />}
       {online && <ConnectionStatus session={online} onLeave={onQuitToWorlds} />}
@@ -223,9 +169,9 @@ export default function MinecraftGame({ world, profile, initialSave, online, onQ
           The graphics were interrupted. Restoring…
         </div>
       ) : null}
-      {saveMessage && !paused ? (
+      {toast && !paused ? (
         <div className="hud-toast" role="status">
-          {saveMessage}
+          {toast}
         </div>
       ) : null}
 
@@ -236,66 +182,38 @@ export default function MinecraftGame({ world, profile, initialSave, online, onQ
         {takesDamage(gameMode) ? (
           <>
             <StatusBars
-              hearts={hearts}
-              maxHearts={maxHearts}
-              hunger={hunger}
-              maxHunger={maxHunger}
-              armorPoints={armorPoints}
-              oxygen={oxygen}
-              maxOxygen={maxOxygen}
+              hearts={snapshot.hearts}
+              maxHearts={MAX_HEARTS}
+              hunger={snapshot.hunger}
+              maxHunger={MAX_HUNGER}
+              armorPoints={snapshot.armorPoints}
+              oxygen={snapshot.oxygen}
+              maxOxygen={MAX_OXYGEN}
               hardcore={hardcore}
             />
-            <XpBar level={xpLevel} progress={xpProgress} />
+            <XpBar level={snapshot.xpLevel} progress={snapshot.xpProgress} />
           </>
         ) : null}
-        {usesInventory(gameMode) ? <Hotbar inventory={inventory} selectedSlot={selectedSlot} hotbarSlots={hotbarSlots} onSelectSlot={setSelectedSlot} /> : null}
+        {usesInventory(gameMode) ? (
+          <Hotbar inventory={inventory} selectedSlot={selectedSlot} hotbarSlots={HOTBAR_SLOTS} onSelectSlot={actions.selectSlot} />
+        ) : null}
       </div>
 
       {inventoryOpen || advancementsOpen || paused ? <div className="menu-backdrop" /> : null}
 
-      {advancementsOpen ? <AdvancementsPanel {...advancementState()} onClose={toggleAdvancements} /> : null}
+      {advancementsOpen ? <AdvancementsPanel {...(snapshot.api?.advancementState() ?? NO_ADVANCEMENTS)} onClose={actions.toggleAdvancements} /> : null}
 
-      {inventoryOpen ? (
-        <InventoryPanel
-          inventory={inventory}
-          equippedArmor={equippedArmor}
-          selectedHotbarSlot={selectedSlot}
-          hotbarSlots={hotbarSlots}
-          recipes={recipes}
-          craftingStation={craftingStation}
-          activeVillagerProfession={activeVillagerProfession}
-          gameMode={gameMode}
-          container={container}
-          xpLevel={xpLevel}
-          enchantCost={ENCHANT_COST_LEVELS}
-          anvilCombineCost={ANVIL_COMBINE_COST_LEVELS}
-          anvilRepairCost={ANVIL_REPAIR_COST_LEVELS}
-          anvilRenameCost={ANVIL_RENAME_COST_LEVELS}
-          canCraft={canCraft}
-          onSwapSlots={swapInventorySlots}
-          onMoveStack={moveStack}
-          onToggleEquipArmor={toggleEquipArmor}
-          onUnequipArmor={unequipArmor}
-          onCraft={craft}
-          onEnchant={enchant}
-          onAnvilCombine={anvilCombine}
-          onAnvilRepair={anvilRepair}
-          onAnvilRename={anvilRename}
-          onGrindstoneStrip={grindstoneStrip}
-          onGiveItem={giveCreativeItem}
-          onClose={toggleInventory}
-        />
-      ) : null}
+      {inventoryOpen ? <InventoryPanel snapshot={snapshot} actions={actions} onClose={controls.toggleInventory} /> : null}
 
       {paused ? (
         <PauseMenu
-          saveMessage={saveMessage}
+          saveMessage={toast}
           audioSettings={audioSettings}
           onAudioSettingsChange={updateAudioSettings}
           gameMode={gameMode}
-          onGameModeChange={setGameMode}
-          difficulty={difficulty}
-          onDifficultyChange={setDifficulty}
+          onGameModeChange={actions.setGameMode}
+          difficulty={snapshot.difficulty}
+          onDifficultyChange={actions.setDifficulty}
           hardcore={hardcore}
           skinId={skinId}
           onSkinChange={updateSkin}
@@ -303,27 +221,27 @@ export default function MinecraftGame({ world, profile, initialSave, online, onQ
           onTouchModeChange={updateTouchMode}
           touchActive={touchControls !== null}
           onUnstuck={() => {
-            unstuckNow();
-            resumeNow();
+            actions.unstuck();
+            controls.resume();
           }}
-          onBack={resumeNow}
-          onSave={saveNow}
-          onLoad={loadNow}
-          onReset={resetNow}
+          onBack={controls.resume}
+          onSave={saves.save}
+          onLoad={saves.load}
+          onReset={saves.reset}
           onQuitToWorlds={onQuitToWorlds}
         />
       ) : null}
 
-      <DeathScreen seconds={respawnSeconds} onRespawn={respawnNow} />
+      <DeathScreen seconds={respawnSeconds} onRespawn={actions.respawn} />
 
-      <VictoryScreen show={victory} onDismiss={dismissVictory} />
+      <VictoryScreen show={victory} onDismiss={actions.dismissVictory} />
 
       <GameOverScreen
         show={gameOver}
         onQuitToWorlds={onQuitToWorlds}
         onDeleteWorld={() => {
           // The shell deletes the world; the teardown save must not recreate it.
-          suppressUnmountSave();
+          saves.hold();
           onDeleteWorld();
         }}
       />
@@ -332,7 +250,9 @@ export default function MinecraftGame({ world, profile, initialSave, online, onQ
 
       <div className="crosshair" />
       {/* CapsLock is meaningless without a keyboard; sprint lives on the joystick. */}
-      {touchControls ? null : <div className={capsActive ? "caps-indicator on" : "caps-indicator"}>CapsLock {capsActive ? "ON (Sprint)" : "OFF"}</div>}
+      {touchControls ? null : (
+        <div className={snapshot.capsActive ? "caps-indicator on" : "caps-indicator"}>CapsLock {snapshot.capsActive ? "ON (Sprint)" : "OFF"}</div>
+      )}
     </div>
   );
 }

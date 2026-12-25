@@ -3,36 +3,33 @@
 import { useCallback, useEffect, useEffectEvent, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import type { AudioSettings } from "@/lib/game/audio/audioDirector";
 import { readAudioSettings, writeAudioSettings } from "@/lib/game/audio/settings";
-import { HOTBAR_SLOTS, MAX_HUNGER, MAX_HEARTS, MAX_OXYGEN } from "@/lib/game/config";
+import { MAX_HUNGER, MAX_HEARTS, MAX_OXYGEN } from "@/lib/game/config";
 import { GameEngine } from "@/lib/game/engine/GameEngine";
 import type { GameSnapshot } from "@/lib/game/engine/state";
 import type { TouchControlsApi } from "@/lib/game/input/touchInputController";
 import { readTouchSettings, writeTouchSettings, type TouchControlsMode } from "@/lib/game/input/touchSettings";
-import * as inv from "@/lib/game/inventory";
 import type { SkinId } from "@/lib/game/playerSkins";
 import { type Profile, setProfileSkin } from "@/lib/game/profiles";
 import { createEmptyArmorEquipment, createInitialInventory } from "@/lib/game/items";
 import type { Crash } from "@/lib/game/play/frameLoop";
+import { createGameActions } from "@/lib/game/play/gameActions";
 import { createWorldPersistence } from "@/lib/game/play/persistence";
 import { startGame, type RunningGame } from "@/lib/game/play/runningGame";
 import { createToaster } from "@/lib/game/play/toaster";
-import { RECIPES } from "@/lib/game/recipes";
-import type { ArmorSlot, EnchantmentId, Recipe, SaveData } from "@/lib/game/types";
-import type { GameMode } from "@/lib/game/gameModes";
-import type { Difficulty } from "@/lib/game/difficulties";
+import type { SaveData } from "@/lib/game/types";
 import type { WorldMeta } from "@/lib/game/worlds";
 import type { NetworkSession } from "@/lib/net/NetworkSession";
 
 /**
- * Thin React shell around the headless GameEngine and the GameRenderer.
+ * Thin React shell around the headless GameEngine and the game on screen.
  *
  * The engine is created in the canvas mount's callback ref (commit phase) and
- * held in React state; the UI reads it through useSyncExternalStore snapshots
- * and sends intents back as engine commands. The effect below owns everything
- * with a lifecycle: renderer, input listeners, the rAF loop, and autosave.
+ * held in React state; the page reads it through `snapshot` and sends intents
+ * back through `actions`. Everything with a lifecycle (renderer, sound, input,
+ * frame loop, autosave) belongs to `startGame` in lib/game/play.
  */
 
-// Pre-mount snapshot (also the SSR snapshot): the starter loadout at full stats.
+// Shown until the engine exists: the starter loadout at full stats.
 const PRE_MOUNT_SNAPSHOT: GameSnapshot = {
   api: null,
   inventory: createInitialInventory(),
@@ -190,8 +187,7 @@ export function useMinecraftGame(opts: UseMinecraftGameOptions) {
   const engine = ctx?.engine ?? null;
   const subscribe = useMemo(() => engine?.subscribe ?? noopSubscribe, [engine]);
   const getSnapshot = useMemo(() => engine?.getSnapshot ?? (() => PRE_MOUNT_SNAPSHOT), [engine]);
-  const getServerSnapshot = useCallback(() => PRE_MOUNT_SNAPSHOT, []);
-  const snapshot = useSyncExternalStore(subscribe, getSnapshot, getServerSnapshot);
+  const snapshot = useSyncExternalStore(subscribe, getSnapshot);
 
   // An effect event: it starts the game with the settings of that moment, and a
   // later change to them must not start it again.
@@ -235,115 +231,62 @@ export function useMinecraftGame(opts: UseMinecraftGameOptions) {
     };
   }, [ctx, mount, toaster]);
 
-  // Re-entering play goes through the controller's engage() — pointer lock on
-  // desktop (which can legitimately reject, e.g. Chrome's cooldown right after
-  // Escape; the player just clicks the canvas again), a virtual flag on touch.
-  const engageControls = useCallback(() => {
-    gameRef.current?.input.engage();
-  }, []);
+  const actions = useMemo(() => createGameActions((command) => engine?.dispatch(command)), [engine]);
+
+  // Actions that also touch the input. Entering and leaving play go through the
+  // controller: pointer lock on desktop, a flag on touch.
+  const controls = {
+    /** May not take (Chrome refuses the lock right after Escape); the player just clicks again. */
+    engage: () => gameRef.current?.input.engage(),
+    dropKeys: () => gameRef.current?.input.clearKeys(),
+    pause: () => {
+      // The release alone must not open the menu (losing the lock does that on
+      // desktop only), so the command follows it.
+      gameRef.current?.input.release();
+      engine?.dispatch({ type: "pause" });
+    },
+    resume: () => {
+      engine?.dispatch({ type: "resume" });
+      gameRef.current?.input.engage();
+    },
+    toggleInventory: () => {
+      // What the inventory key does on the DOM side: drop held keys and free the
+      // cursor before the panel opens. Neither does anything on the way back.
+      gameRef.current?.input.clearKeys();
+      gameRef.current?.input.release();
+      engine?.dispatch({ type: "toggleInventory" });
+    }
+  };
+
+  const saves = {
+    save: () => {
+      if (online) toaster.show("The server saves online worlds");
+      else if (engine) persistence.save(engine);
+    },
+    load: persistence.load,
+    reset: persistence.reset,
+    /** Before leaving a world that is being deleted: the teardown's save would bring it back. */
+    hold: persistence.hold
+  };
 
   return {
     attachMount,
     attachMinimap,
+    snapshot,
+    actions,
+    controls,
+    saves,
     locked,
+    touchControls,
+    toast,
     rendererError,
     crash,
     graphicsLost,
-    gameMode: snapshot.gameMode,
-    difficulty: snapshot.difficulty,
-    hardcore: snapshot.hardcore,
-    gameOver: snapshot.gameOver,
-    giveCreativeItem: (itemId: string) => engine?.dispatch({ type: "creativeGiveItem", itemId }),
-    setGameMode: (mode: GameMode) => engine?.dispatch({ type: "setGameMode", mode }),
-    setDifficulty: (difficulty: Difficulty) => engine?.dispatch({ type: "setDifficulty", difficulty }),
-    selectedSlot: snapshot.selectedSlot,
-    setSelectedSlot: (index: number) => engine?.dispatch({ type: "selectSlot", index }),
-    capsActive: snapshot.capsActive,
-    inventoryOpen: snapshot.inventoryOpen,
-    advancementsOpen: snapshot.advancementsOpen,
-    // Pulled live from the engine on render (the panel only mounts while open), so
-    // play never churns the snapshot with stat values the HUD doesn't show.
-    advancementState: () => snapshot.api?.advancementState() ?? { stats: [], unlocked: [] },
-    toggleAdvancements: () => engine?.dispatch({ type: "toggleAdvancements" }),
-    // Touch play: non-null exactly while the touch controller drives input.
-    touchControls,
-    engageControls,
-    isFlying: snapshot.isFlying,
-    pauseNow: () => {
-      // Order matters: release() alone must not auto-pause (that chain is
-      // desktop pointer-lock-loss behavior), so the explicit dispatch follows.
-      gameRef.current?.input.release();
-      engine?.dispatch({ type: "pause" });
-    },
-    toggleInventory: () => {
-      // Mirrors KeyI's DOM-side behavior: drop held intents and leave gameplay
-      // capture before the panel opens (both are idempotent no-ops on close).
-      gameRef.current?.input.clearKeys();
-      gameRef.current?.input.release();
-      engine?.dispatch({ type: "toggleInventory" });
-    },
-    toggleCameraView: () => engine?.dispatch({ type: "toggleCameraView" }),
-    clearControlKeys: () => gameRef.current?.input.clearKeys(),
-    touchMode,
-    updateTouchMode,
-    unstuckNow: () => engine?.dispatch({ type: "unstuck" }),
-    inventory: snapshot.inventory,
-    equippedArmor: snapshot.equippedArmor,
-    armorPoints: snapshot.armorPoints,
-    hearts: snapshot.hearts,
-    hunger: snapshot.hunger,
-    oxygen: snapshot.oxygen,
-    daylightPercent: snapshot.daylightPercent,
-    passiveCount: snapshot.passiveCount,
-    hostileCount: snapshot.hostileCount,
-    respawnSeconds: snapshot.respawnSeconds,
-    paused: snapshot.paused,
-    sleeping: snapshot.sleeping,
-    craftingStation: snapshot.craftingStation,
-    activeVillagerProfession: snapshot.activeVillagerProfession,
-    container: snapshot.container,
-    boss: snapshot.boss,
-    treasure: snapshot.treasure,
-    victory: snapshot.victory,
-    activeEffects: snapshot.activeEffects,
-    xpLevel: snapshot.xpLevel,
-    xpProgress: snapshot.xpProgress,
-    debugOpen: snapshot.debugOpen,
-    debug: snapshot.debug,
-    saveMessage: toast,
     audioSettings,
     updateAudioSettings,
+    touchMode,
+    updateTouchMode,
     skinId,
-    updateSkin,
-    hotbarSlots: HOTBAR_SLOTS,
-    recipes: RECIPES,
-    maxHearts: MAX_HEARTS,
-    maxHunger: MAX_HUNGER,
-    maxOxygen: MAX_OXYGEN,
-    canCraft: (recipe: Recipe) => inv.canCraft(snapshot.inventory, recipe),
-    craft: (recipe: Recipe) => engine?.dispatch({ type: "craft", recipeId: recipe.id }),
-    enchant: (id: EnchantmentId) => engine?.dispatch({ type: "enchant", enchant: id }),
-    anvilCombine: () => engine?.dispatch({ type: "anvilCombine" }),
-    anvilRepair: () => engine?.dispatch({ type: "anvilRepair" }),
-    anvilRename: (name: string) => engine?.dispatch({ type: "anvilRename", name }),
-    grindstoneStrip: () => engine?.dispatch({ type: "grindstoneStrip" }),
-    swapInventorySlots: (from: number, to: number) => engine?.dispatch({ type: "swapSlots", from, to }),
-    moveStack: (from: number, to: number) => engine?.dispatch({ type: "moveStack", from, to }),
-    toggleEquipArmor: (index: number) => engine?.dispatch({ type: "toggleEquipArmor", index }),
-    unequipArmor: (slot: ArmorSlot) => engine?.dispatch({ type: "unequipArmor", slot }),
-    resumeNow: () => {
-      engine?.dispatch({ type: "resume" });
-      engageControls();
-    },
-    respawnNow: () => engine?.dispatch({ type: "respawn" }),
-    dismissVictory: () => engine?.dispatch({ type: "dismissVictory" }),
-    saveNow: () => {
-      if (online) toaster.show("The server saves online worlds");
-      else if (engine) persistence.save(engine);
-    },
-    loadNow: persistence.load,
-    resetNow: persistence.reset,
-    /** For leaving a world that is being deleted: the teardown save would bring it back. */
-    suppressUnmountSave: persistence.hold
+    updateSkin
   };
 }

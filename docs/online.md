@@ -165,7 +165,7 @@ edits"). `getSaveBlob` gates the same way: an `mp` blob is the whole
 authoritative world (every offline player's inventory/coordinates, both
 dimensions), far more than a member observes in-game, so membership gates world
 access and metadata but **not** a raw blob download. Nothing legitimate touches
-an `mp` blob over HTTP: `useMinecraftGame`'s push returns early when online, mp
+an `mp` blob over HTTP: the client never saves an online world itself, mp
 worlds carry no `cloudId`, and the game server reads via its own Postgres adapter
 (never this route). `mintTicket` makes the mirror-image `mp`-only check, so the
 two save paths stay disjoint.
@@ -196,7 +196,7 @@ state, and it shouldn't trust the row on the far side.
   the remote is adopted only when it advanced past this device's sync cursor,
   so a world you played offline keeps its newer local progress instead of being
   overwritten by an older cloud copy. Reuses GameShell's "Opening…" gate.
-- **Save** — `useMinecraftGame` mirrors each local autosave/quit up to the
+- **Save** — `lib/game/play/persistence.ts` mirrors each local autosave/quit up to the
   cloud when the world is `cloudId`-linked and the player is signed in
   (fire-and-forget so the fetch survives the unmount).
 

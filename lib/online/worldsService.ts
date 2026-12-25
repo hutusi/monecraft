@@ -335,7 +335,7 @@ export async function getSaveBlob(
  * there would let any invited member hand the server a world of their choosing —
  * exactly the authority docs/protocol.md reserves for the server ("clients
  * cannot invent items or edits"). Nothing legitimate PUTs an `mp` world:
- * useMinecraftGame's push returns early when online, and mp worlds carry no
+ * the client never saves an online world itself, and mp worlds carry no
  * `cloudId`. Mirrors the kind check `mintTicket` makes in the other direction.
  */
 export async function putSaveBlob(
