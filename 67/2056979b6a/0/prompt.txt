@@ -1,0 +1,7 @@
+<task-notification>
+<task-id>btysl40v0</task-id>
+<tool-use-id>toolu_01VM8pDsqoLTeVbXydinbdKM</tool-use-id>
+<output-file>/private/tmp/claude-501/-Users-hutusi-workspace-ai-david-monecraft/dd198a6b-0bee-462e-adad-ea73c84c4b4a/tasks/btysl40v0.output</output-file>
+<status>completed</status>
+<summary>Background command "Watch PR #70's CI run and look for review comments" completed (exit code 0)</summary>
+</task-notification>
