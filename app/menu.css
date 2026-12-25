@@ -337,7 +337,7 @@
   gap: 8px;
   margin-bottom: 14px;
   padding: 8px 10px;
-  background: var(--mc-tile-panel, rgba(0, 0, 0, 0.25));
+  background: var(--mc-tile-panel), var(--mc-panel);
   border: 2px solid rgba(0, 0, 0, 0.4);
 }
 
@@ -367,10 +367,15 @@
   overflow-wrap: anywhere;
 }
 
+.account-panel .menu-field,
 .account-panel .menu-footer-link {
   color: inherit;
   opacity: 1;
   text-shadow: none;
+}
+
+.account-panel .account-error {
+  color: #9c1c14;
 }
 
 /* ── Online worlds section + join page ───────────────────────────────────── */
@@ -395,9 +400,14 @@
   min-height: 100vh;
   min-height: 100dvh;
   color: var(--mc-text-light);
-  /* The game leaves its light tile on the document; coming back here from it
-     would put light text on a light box. */
+  /* Dark panels here. The game leaves its light tile on the document, so
+     coming back from it would otherwise put light text on a light box. */
   --mc-tile-panel: none;
+  --mc-panel: rgba(0, 0, 0, 0.25);
+}
+
+.join-page .account-error {
+  color: #ff8a80;
 }
 
 .join-page .net-modal-box {
