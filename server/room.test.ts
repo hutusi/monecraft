@@ -794,6 +794,27 @@ describe("dimension shards (the nether online)", () => {
     for (let i = 0; i < 70 && shardsOf(room).get("overworld")!.engine.state.players.has(playerId); i += 1) tick();
   }
 
+  const savedPlayer = async (persistence: ReturnType<typeof createMemoryPersistence>, worldId: string, id: string) =>
+    (await parseSaveBlob(persistence.blobs.get(worldId)!)).players.filter((player) => player.id === id);
+
+  // A dropped connection is usually noticed by the client first: it is back
+  // before the server has given up on the old socket.
+  test("reconnecting in the nether before the old socket is gone resumes the same player there", async () => {
+    const { room, persistence } = await makeRoom("w-back");
+    await room.join(claimsFor("alice", "w-back", "owner"), fakeSink());
+    room.engine.state.difficulty = "peaceful";
+    room.engine.state.players.get("alice")!.xp = 4242;
+    dwellThroughPortal(room, "alice", room.engine.ensureArrival({ x: 100, y: 40, z: 100 }), tickOf(room));
+
+    const again = fakeSink();
+    expect(await room.join(claimsFor("alice", "w-back", "owner"), again)).toBe(true);
+    expect(again.messagesOf("welcome")[0].dimension).toBe("nether");
+    expect(room.engine.state.players.has("alice")).toBe(false); // no second, empty one in the overworld
+    expect(shardsOf(room).get("nether")!.engine.state.players.get("alice")!.xp).toBe(4242);
+    await room.persist();
+    expect(await savedPlayer(persistence, "w-back", "alice")).toMatchObject([{ xp: 4242, dimension: "nether" }]);
+  });
+
   test("the full journey: dwell hands the player to a lazily-born nether shard; channels split; the return trip reuses the portal", async () => {
     const { room } = await makeRoom();
     const a = fakeSink();

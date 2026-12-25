@@ -475,13 +475,16 @@ export class Room {
       return false;
     }
     // A reconnect replaces the old socket (the stale one is closed silently).
-    this.clients.get(claims.sub)?.sink.close(CLOSE_KICKED, "replaced by a new connection");
+    const replaced = this.clients.get(claims.sub);
+    replaced?.sink.close(CLOSE_KICKED, "replaced by a new connection");
     this.clients.delete(claims.sub);
 
     const restore = this.offlinePlayers.get(claims.sub) ?? null;
     // Seat the player where their slice left them — a player who left (or was
-    // kicked) in the nether rejoins there, booting the shard if needed.
-    const shard = this.ensureShard(restore ? restorePlayerDimension(restore) : "overworld");
+    // kicked) in the nether rejoins there, booting the shard if needed. One whose
+    // old socket was still open never left: they have no slice, and are standing
+    // in the world that connection was in.
+    const shard = this.ensureShard(restore ? restorePlayerDimension(restore) : (replaced?.dimension ?? "overworld"));
     // First-time joiners take the WORLD's game mode from the ticket (the web
     // app owns that row; this server may have no database). A returning
     // player's slice outranks it inside addPlayer's restore.
