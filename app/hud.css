@@ -83,6 +83,12 @@
   transition: background-color 80ms ease;
 }
 
+/* A link that looks like a button. */
+a.mc-button {
+  text-align: center;
+  text-decoration: none;
+}
+
 .mc-button:hover,
 .mc-button:focus-visible {
   background: var(--mc-button-hover);

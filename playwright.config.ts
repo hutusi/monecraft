@@ -99,7 +99,11 @@ export default defineConfig({
         BETTER_AUTH_SECRET: "e2e-secret-e2e-secret-e2e-secret",
         BETTER_AUTH_URL: "http://localhost:3000",
         GAME_TICKET_SECRET: "e2e-ticket-secret",
-        NEXT_PUBLIC_GAME_SERVER_URL: "ws://localhost:18080"
+        NEXT_PUBLIC_GAME_SERVER_URL: "ws://localhost:18080",
+        // Mail goes to the stand-in password-reset.e2e.ts listens with.
+        RESEND_API_KEY: "e2e",
+        MAIL_FROM: "Monecraft <noreply@example.com>",
+        RESEND_API_URL: "http://localhost:18081/emails"
       }
     },
     {

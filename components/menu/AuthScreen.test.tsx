@@ -6,7 +6,10 @@ import userEvent from "@testing-library/user-event";
 // controllable fake. Mirror the module's FULL export surface — bun's
 // mock.module fixes the shape for whichever test file loads first.
 const fake = {
-  user: null as null | { id: string; name: string; email: string }
+  user: null as null | { id: string; name: string; email: string },
+  resetFor: null as null | string,
+  resetError: null as null | { code?: string; message?: string },
+  resetGate: Promise.resolve()
 };
 // Reads through a call so TS's flow narrowing (fake.user = null in a test)
 // doesn't collapse the type at the assertion site.
@@ -30,6 +33,11 @@ void mock.module("@/lib/auth/client", () => ({
     signOut: async () => {
       fake.user = null;
       return { error: null };
+    },
+    requestPasswordReset: async ({ email }: { email: string }) => {
+      fake.resetFor = email;
+      await fake.resetGate;
+      return { error: fake.resetError };
     }
   }),
   onlineUsed: () => true,
@@ -116,5 +124,51 @@ describe("AuthScreen", () => {
 
     expect(onAuthChange).toHaveBeenCalled();
     expect(fakeUserName()).toBe("Newbie");
+  });
+
+  test("a forgotten password asks for a link, keeping the email already typed", async () => {
+    const user = userEvent.setup();
+    fake.resetError = null;
+    render(<AuthScreen onAuthChange={mock()} onBack={mock()} />);
+
+    await user.type(screen.getByLabelText("Email"), "keeper@example.com");
+    await user.click(screen.getByRole("button", { name: "Forgot password?" }));
+    expect(screen.queryByLabelText("Password")).toBeNull();
+    await user.click(screen.getByRole("button", { name: "Send link" }));
+
+    expect(fake.resetFor as string | null).toBe("keeper@example.com");
+    // Never confirms that the address has an account.
+    expect(screen.getByRole("status").textContent).toContain("If keeper@example.com has an account");
+
+    await user.click(screen.getByRole("button", { name: "Back to sign in" }));
+    expect(screen.getByLabelText("Password")).toBeTruthy();
+  });
+
+  test("the confirmation names the address the link went to", async () => {
+    const user = userEvent.setup();
+    fake.resetError = null;
+    let open = () => {};
+    fake.resetGate = new Promise((resolve) => (open = resolve));
+    render(<AuthScreen onAuthChange={mock()} onBack={mock()} />);
+
+    await user.click(screen.getByRole("button", { name: "Forgot password?" }));
+    await user.type(screen.getByLabelText("Email"), "keeper@example.com");
+    await user.click(screen.getByRole("button", { name: "Send link" }));
+    await user.type(screen.getByLabelText("Email"), ".au"); // while it is being sent
+    open();
+
+    expect((await screen.findByRole("status")).textContent).toContain("If keeper@example.com has an account");
+  });
+
+  test("a server without email says that reset isn't available", async () => {
+    const user = userEvent.setup();
+    fake.resetError = { code: "RESET_PASSWORD_DISABLED", message: "Reset password isn't enabled" };
+    render(<AuthScreen onAuthChange={mock()} onBack={mock()} />);
+
+    await user.click(screen.getByRole("button", { name: "Forgot password?" }));
+    await user.type(screen.getByLabelText("Email"), "keeper@example.com");
+    await user.click(screen.getByRole("button", { name: "Send link" }));
+    expect(screen.getByText("Password reset isn't available on this server.")).toBeTruthy();
+    expect(screen.queryByRole("status")).toBeNull();
   });
 });
