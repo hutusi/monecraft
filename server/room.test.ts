@@ -140,6 +140,50 @@ describe("room lifecycle", () => {
     }
   });
 
+  // A tick takes the block changes off the engine before it sends them, and no
+  // later one repeats them: whoever it skips has to be caught up.
+  test("a client skipped while its connection is clogged is caught up on what it missed", async () => {
+    const { room } = await makeRoom("w-clogged");
+    const tick = () => (room as unknown as { tick(dt: number): void }).tick(0.05);
+    const a = fakeSink();
+    await room.join(claimsFor("alice", "w-clogged", "owner"), a);
+    a.bufferedAmount = () => 2 * 1024 * 1024;
+    room.engine.state.blockChanges.set(10, 140, 10, 1);
+    const sent = a.frames.length;
+    tick();
+    expect(a.frames).toHaveLength(sent);
+    a.bufferedAmount = () => 0;
+    tick();
+    expect(await missingChanges(a, room.engine)).toEqual([]);
+    expect(a.messagesOf("tick").at(-1)?.self?.hearts).toBeDefined(); // the whole self-delta along with it
+    a.frames.length = 0;
+    tick();
+    expect(a.frames.some((f) => f.kind === "binary")).toBe(false); // once
+  });
+
+  test("block changes from a tick that fails half-way still reach everyone", async () => {
+    const { room } = await makeRoom("w-halfway");
+    const inner = room as unknown as { guardedTick(dt: number, onFault: () => void): void; collectVehiclePoses(shard: unknown, force: boolean): unknown };
+    const sinks = [fakeSink(), fakeSink()];
+    await room.join(claimsFor("alice", "w-halfway", "owner"), sinks[0]);
+    await room.join(claimsFor("bob", "w-halfway"), sinks[1]);
+    const collect = inner.collectVehiclePoses.bind(room);
+    inner.collectVehiclePoses = () => {
+      inner.collectVehiclePoses = collect;
+      throw new Error("after the changes were taken");
+    };
+    const logged = spyOn(console, "error").mockImplementation(() => {});
+    try {
+      room.engine.state.blockChanges.set(10, 140, 10, 1);
+      inner.guardedTick(0.05, () => {});
+      expect(logged).toHaveBeenCalledTimes(1);
+      inner.guardedTick(0.05, () => {});
+      for (const sink of sinks) expect(await missingChanges(sink, room.engine)).toEqual([]);
+    } finally {
+      logged.mockRestore();
+    }
+  });
+
   test("while ticks fail nothing is saved, not even by a shutdown; the first good one ends that", async () => {
     const { room, persistence } = await makeRoom("w-doubt");
     const tick = () => (room as unknown as { guardedTick(dt: number, onFault: () => void): void }).guardedTick(0.05, () => {});

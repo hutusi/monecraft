@@ -87,6 +87,8 @@ type ClientConn = {
   role: "owner" | "member";
   /** Which dimension shard this client lives in (drives all tick fan-out + input routing). */
   dimension: DimensionId;
+  /** A tick went by without its frame. Nothing repeats what that one carried, so the next frame comes with a whole worldSync. */
+  missedFrame: boolean;
   sink: ClientSink;
   /** Highest pose seq applied (stale/replayed packets drop). */
   poseSeq: number;
@@ -381,6 +383,7 @@ export class Room {
     const bytes = gzipWorldSync(this.buildWorldSync(this.shardOf(conn)));
     this.bytesOut += bytes.length;
     conn.sink.send(bytes);
+    conn.missedFrame = false;
     conn.shadow = null; // full SelfDelta with the next tick
   }
 
@@ -426,6 +429,7 @@ export class Room {
     try {
       this.tick(dt);
     } catch (error) {
+      for (const conn of this.clients.values()) conn.missedFrame = true;
       this.failedTicks += 1;
       if (this.failedTicks === 1) console.error(`room ${this.worldId} tick ${this.tickCount} failed:`, error);
       if (this.failedTicks === MAX_FAILED_TICKS) onFault();
@@ -502,6 +506,7 @@ export class Room {
       skinId: claims.skinId,
       role: claims.role,
       dimension: shard.dimension,
+      missedFrame: false,
       sink,
       poseSeq: -1,
       lastPoseTick: this.tickCount,
@@ -669,14 +674,7 @@ export class Room {
         return;
       }
       case "resync": {
-        // Budgeted like cmd/chat/attack: each resync serializes and gzips the
-        // whole shard diff, and Bun doesn't serialize a socket's concurrent
-        // message handlers — so an unbudgeted spam loop stacks full-world gzips
-        // against the 20 Hz tick every room in the process shares. A couple per
-        // second is plenty for a genuine desync recovery.
-        if (conn.budget.resync >= RESYNC_PER_SECOND) return;
-        conn.budget.resync += 1;
-        this.sendWorldSync(conn);
+        this.resync(conn);
         return;
       }
       case "kick": {
@@ -689,6 +687,19 @@ export class Room {
       case "hello":
         return; // already admitted; ignore
     }
+  }
+
+  /**
+   * Repairs a replica that may have drifted: the client asked, or missed a frame.
+   * Budgeted like cmd/chat/attack: each one serializes and gzips the whole shard
+   * diff on the 20 Hz tick every room in the process shares, so neither a spam
+   * loop nor a tick that keeps failing may stack them. A couple per second is
+   * plenty for a genuine recovery; past that it waits for the next second.
+   */
+  private resync(conn: ClientConn): void {
+    if (conn.budget.resync >= RESYNC_PER_SECOND) return;
+    conn.budget.resync += 1;
+    this.sendWorldSync(conn);
   }
 
   /**
@@ -879,10 +890,12 @@ export class Room {
           conn.sink.close(CLOSE_SLOW_CLIENT, "client cannot keep up");
           this.leave(conn.playerId);
         }
+        conn.missedFrame = true;
         continue;
       }
       conn.slowStrikes = 0;
       const shed = buffered > BACKPRESSURE_SOFT_BYTES;
+      if (conn.missedFrame && !shed) this.resync(conn);
       const data = perShard.get(conn.dimension)!; // no one changes shards between the step and here
       const message: TickMessage = {
         t: "tick",
