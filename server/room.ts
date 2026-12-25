@@ -118,6 +118,14 @@ type ClientConn = {
   } | null;
 };
 
+/** Knobs only tests turn. */
+export type RoomOptions = {
+  /** Entries kept in the replay log. */
+  commandLogSize?: number;
+  /** A smaller footprint than the real 512x512, which takes most of a second to generate. */
+  worldSize?: { x: number; y: number; z: number };
+};
+
 /**
  * Stats the client accrues on its own (recordTick runs on the replica), so they
  * never travel in the SelfDelta — only the event-driven counters the replica
@@ -222,16 +230,18 @@ export class Room {
   /** Rolling replay log: recent commands + pose anchors (ring-bounded). */
   private readonly commandLog: CommandLogEntry[] = [];
   private readonly commandLogSize: number;
+  private readonly worldSize: RoomOptions["worldSize"];
 
   constructor(
     record: WorldRecord,
     persistence: Persistence,
     private readonly now: () => number = () => Date.now(),
-    commandLogSize = Number.parseInt(process.env.COMMAND_LOG_SIZE ?? "", 10) || DEFAULT_COMMAND_LOG_SIZE
+    options: RoomOptions = {}
   ) {
     this.worldId = record.id;
     this.persistence = persistence;
-    this.commandLogSize = commandLogSize;
+    this.commandLogSize = options.commandLogSize ?? (Number.parseInt(process.env.COMMAND_LOG_SIZE ?? "", 10) || DEFAULT_COMMAND_LOG_SIZE);
+    this.worldSize = options.worldSize;
     this.shards.set(
       "overworld",
       this.makeShard(
@@ -249,7 +259,8 @@ export class Room {
           dimension: "overworld",
           authority: "server",
           headless: true,
-          bootPlayer: false
+          bootPlayer: false,
+          worldSize: this.worldSize
         })
       )
     );
@@ -292,7 +303,8 @@ export class Room {
         dimension,
         authority: "server",
         headless: true,
-        bootPlayer: false
+        bootPlayer: false,
+        worldSize: this.worldSize
       })
     );
     this.shards.set(dimension, shard);
