@@ -54,6 +54,10 @@ Postgres.
   also where cloud-save sync lives); "Back to account" returns. Signing out
   lands on the welcome gate.
 - Sessions are better-auth cookies; the game server never sees them.
+- **A forgotten password is reset by email**: **Forgot password?** on the
+  sign-in form (menu and invite page) mails a link to `/reset-password`, where
+  the player chooses a new one. That signs every device out. See
+  [Password reset](#password-reset).
 - The compact Account panel (`components/menu/AccountPanel.tsx` — logged out
   it offers **Sign in** and **Create account** side by side, expanding into
   the shared `AccountForm`) now serves **only** the `/join/<token>` invite
@@ -259,11 +263,37 @@ event-driven stats (the two continuous display stats — play time, distance —
 accrue client-side). Advancement toasts are tagged with the earning player, so
 you only see your own. Pets follow **their owner**, not the nearest player.
 
+## Password reset
+
+better-auth makes and checks the tokens (single-use, valid for an hour, stored
+in `verification`). `lib/auth/passwordReset.ts` adds our rules, and
+`lib/auth/mail.ts` sends the mail through [Resend](https://resend.com). It is one
+HTTP call, so changing provider means changing that file.
+
+- **The answer never says whether an address has an account.** The mail goes out
+  after the response (`after()`), so timing doesn't tell either.
+- **The token sits after the `#` in the link.** Browsers don't send that part to
+  servers, so it stays out of access logs.
+- **At most `RESET_MAILS_PER_HOUR` (3) mails per account per hour**, counted in
+  the database. better-auth's own limit (3 requests a minute per address) lives
+  in one server's memory, which isn't enough on serverless. A refused or failed
+  mail deletes its token, so it doesn't count: nobody can lock the owner out by
+  asking over and over.
+- **A finished reset ends every session and every other link** of that account.
+- **The mail never contains the player's name.** Addresses aren't verified at
+  sign-up, so a stranger may have registered yours and picked the name.
+
+Outside production, mail is printed to the server's console. In production
+without `RESEND_API_KEY` and `MAIL_FROM`, the API answers
+`RESET_PASSWORD_DISABLED` and the form says reset isn't available. A player who
+signed up with an address they can't read has no way to reset.
+
 ## Environment & local development
 
 See `.env.example` for every variable (web: `DATABASE_URL`,
 `BETTER_AUTH_SECRET`, `BETTER_AUTH_URL`, `GAME_TICKET_SECRET`,
-`NEXT_PUBLIC_GAME_SERVER_URL`; game server adds `PORT`, `PERSISTENCE`,
+`NEXT_PUBLIC_GAME_SERVER_URL`, and optionally `RESEND_API_KEY` + `MAIL_FROM` for
+password reset; game server adds `PORT`, `PERSISTENCE`,
 `ADMIN_TOKEN`).
 
 ```bash

@@ -153,6 +153,22 @@ Set all five in Vercel before the first deploy, then double-check them.
 > vars are inlined at build time — changing one needs a **redeploy**, not just an
 > env edit.
 
+### Password reset email (Resend)
+
+Optional: without it everything works except **Forgot password?**, which says
+it's unavailable.
+
+1. In [Resend](https://resend.com), add your domain and create the DNS records it
+   lists. Wait until the domain reads **Verified**.
+2. Create an API key with **Sending access** only.
+3. In Vercel → Settings → Environment Variables (Production), set
+   `RESEND_API_KEY` to that key and `MAIL_FROM` to a sender on the verified
+   domain, e.g. `Monecraft <noreply@ainaive.com>`. Then redeploy.
+4. Keep click tracking off for the domain: it rewrites the links in the mail.
+5. Try it with your own account. If no mail arrives, look for "Mail provider
+   answered …" in the Vercel function logs: 401 means the key is wrong, 403
+   usually means the sender's domain isn't verified.
+
 ### Custom domain
 
 The production app runs at **`mc.ainaive.com`**. To point a custom domain at the

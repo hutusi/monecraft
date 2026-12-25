@@ -1,12 +1,14 @@
 "use client";
 
 import { useState } from "react";
+import ForgotPasswordForm from "@/components/menu/ForgotPasswordForm";
 import { authClient, markOnlineUsed } from "@/lib/auth/client";
 
 /**
  * The email/password sign-in / register form — online play is accounts-only.
  * Shared by the menu's dedicated sign-in screen (AuthScreen) and the invite
- * landing page's AccountPanel; the in-form toggle flips between the modes.
+ * landing page's AccountPanel; the in-form toggle flips between the modes, and
+ * "Forgot password?" swaps in the form that mails a reset link.
  */
 type AccountFormProps = {
   initialMode: "signin" | "signup";
@@ -17,7 +19,7 @@ type AccountFormProps = {
 };
 
 export default function AccountForm({ initialMode, onSuccess, onCancel }: AccountFormProps) {
-  const [mode, setMode] = useState<"signin" | "signup">(initialMode);
+  const [mode, setMode] = useState<"signin" | "signup" | "forgot">(initialMode);
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [name, setName] = useState("");
@@ -51,6 +53,8 @@ export default function AccountForm({ initialMode, onSuccess, onCancel }: Accoun
       setBusy(false);
     }
   };
+
+  if (mode === "forgot") return <ForgotPasswordForm initialEmail={email} onBack={() => setMode("signin")} />;
 
   return (
     <form className="menu-form account-panel" onSubmit={submit}>
@@ -91,6 +95,19 @@ export default function AccountForm({ initialMode, onSuccess, onCancel }: Accoun
           </button>
         )}
       </div>
+      {mode === "signin" && (
+        <button
+          type="button"
+          className="menu-footer-link"
+          disabled={busy}
+          onClick={() => {
+            setError(null);
+            setMode("forgot");
+          }}
+        >
+          Forgot password?
+        </button>
+      )}
     </form>
   );
 }

@@ -353,6 +353,26 @@
   font-size: 12px;
 }
 
+.menu-form.account-panel {
+  flex-wrap: nowrap;
+  align-items: stretch;
+}
+
+/* The panel is light in the menu and dark on the invite page; text in it takes
+   the page's own colour. */
+.account-panel p {
+  margin: 4px 0;
+  font-size: 13px;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+
+.account-panel .menu-footer-link {
+  color: inherit;
+  opacity: 1;
+  text-shadow: none;
+}
+
 /* ── Online worlds section + join page ───────────────────────────────────── */
 .menu-online {
   margin-top: 18px;
