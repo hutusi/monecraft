@@ -1,0 +1,32 @@
+{
+  "cli_version": "0.7.5",
+  "checkpoint_id": "2a1a15f3027d",
+  "strategy": "manual-commit",
+  "branch": "feat/fast-robust-elegant",
+  "checkpoints_count": 0,
+  "files_touched": [
+    "CHANGELOG.md",
+    "docs/architecture.md",
+    "docs/testing.md",
+    "e2e/nether-online.e2e.ts",
+    "lib/game/engine/GameEngine.ts",
+    "lib/game/engine/systems/advancements.ts",
+    "server/room.test.ts",
+    "server/room.ts"
+  ],
+  "sessions": [
+    {
+      "metadata": "/2a/1a15f3027d/0/metadata.json",
+      "transcript": "/2a/1a15f3027d/0/full.jsonl",
+      "content_hash": "/2a/1a15f3027d/0/content_hash.txt",
+      "prompt": ""
+    }
+  ],
+  "token_usage": {
+    "input_tokens": 2,
+    "cache_creation_tokens": 1218,
+    "cache_read_tokens": 214630,
+    "output_tokens": 910,
+    "api_call_count": 1
+  }
+}
