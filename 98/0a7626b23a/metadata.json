@@ -1,0 +1,23 @@
+{
+  "cli_version": "0.7.5",
+  "checkpoint_id": "980a7626b23a",
+  "strategy": "manual-commit",
+  "branch": "refactor/react-shell",
+  "checkpoints_count": 1,
+  "files_touched": null,
+  "sessions": [
+    {
+      "metadata": "/98/0a7626b23a/0/metadata.json",
+      "transcript": "/98/0a7626b23a/0/full.jsonl",
+      "content_hash": "/98/0a7626b23a/0/content_hash.txt",
+      "prompt": "/98/0a7626b23a/0/prompt.txt"
+    }
+  ],
+  "token_usage": {
+    "input_tokens": 644,
+    "cache_creation_tokens": 2720748,
+    "cache_read_tokens": 69770177,
+    "output_tokens": 509450,
+    "api_call_count": 298
+  }
+}

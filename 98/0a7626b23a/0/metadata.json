@@ -1,0 +1,20 @@
+{
+  "cli_version": "0.7.5",
+  "checkpoint_id": "980a7626b23a",
+  "session_id": "dd198a6b-0bee-462e-adad-ea73c84c4b4a",
+  "strategy": "manual-commit",
+  "created_at": "2026-12-25T21:43:25.297146Z",
+  "branch": "refactor/react-shell",
+  "checkpoints_count": 1,
+  "files_touched": [],
+  "agent": "Claude Code",
+  "model": "claude-opus-5-6",
+  "turn_id": "ab548df8d738",
+  "token_usage": {
+    "input_tokens": 644,
+    "cache_creation_tokens": 2720748,
+    "cache_read_tokens": 69770177,
+    "output_tokens": 509450,
+    "api_call_count": 298
+  }
+}
