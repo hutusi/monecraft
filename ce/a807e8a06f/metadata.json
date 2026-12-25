@@ -1,0 +1,25 @@
+{
+  "cli_version": "0.7.5",
+  "checkpoint_id": "cea807e8a06f",
+  "strategy": "manual-commit",
+  "branch": "refactor/engine-split",
+  "checkpoints_count": 0,
+  "files_touched": [
+    "docs/adding-content.md"
+  ],
+  "sessions": [
+    {
+      "metadata": "/ce/a807e8a06f/0/metadata.json",
+      "transcript": "/ce/a807e8a06f/0/full.jsonl",
+      "content_hash": "/ce/a807e8a06f/0/content_hash.txt",
+      "prompt": ""
+    }
+  ],
+  "token_usage": {
+    "input_tokens": 6,
+    "cache_creation_tokens": 5655,
+    "cache_read_tokens": 801530,
+    "output_tokens": 1813,
+    "api_call_count": 3
+  }
+}
