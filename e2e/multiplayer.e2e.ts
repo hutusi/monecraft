@@ -2,6 +2,7 @@ import { expect, test, type Page } from "@playwright/test";
 import {
   aimAt,
   createOnlineProfile,
+  flyTo,
   holdItem,
   placeAt,
   poseSettled,
@@ -59,38 +60,53 @@ async function forceDigStraightDown(page: Page): Promise<void> {
 }
 
 /**
- * Puts a chest down beside the host and uses it the way a player does: real
- * right-click, real clicks on the slots, the inventory key to close. The server
- * decides every step, so nothing here shows until its answer is back. The dig
- * that follows is the other half: a server that still thought the panel open
- * would refuse it.
+ * Puts a chest down and uses it the way a player does: real right-click, real
+ * clicks on the slots, the inventory key to close. The server decides every step,
+ * so nothing here shows until its answer is back. Landing afterwards and the dig
+ * that follows are the other half: a server that still thought the panel open
+ * would refuse both.
+ *
+ * The host hovers over the spot and places straight down. Every run gets a world
+ * of its own (the seed comes from the world's id), so a test that wants level
+ * ground beside the spawn point sooner or later doesn't get it. Open sky above a
+ * block is always there.
  */
 async function storeInAChest(host: Page, friend: Page): Promise<void> {
   await host.waitForFunction(() => window.__monecraft!.engine.state.player.onGround === true, undefined, { timeout: 20000 });
   await holdItem(host, "chest", 0);
-  // A column two or three steps away, level with the host's feet, with nothing in between.
-  const spot = await host.evaluate(() => {
+  // The nearest two columns with nothing on top: one for the chest, one to land on and dig. The friend stands further off.
+  const { chestOn, landOn, above } = await host.evaluate(() => {
     const { world, player } = window.__monecraft!.engine.state;
-    const [x, y, z] = [Math.floor(player.position.x), Math.floor(player.position.y + 0.01), Math.floor(player.position.z)];
-    const open = (cx: number, cz: number) => [0, 1, 2].every((dy) => world.get(cx, y + dy, cz) === 0);
-    for (const reach of [2, 3]) {
-      for (const [dx, dz] of [
-        [1, 0],
-        [-1, 0],
-        [0, 1],
-        [0, -1]
-      ]) {
-        const clear = Array.from({ length: reach }, (_, i) => open(x + dx * (i + 1), z + dz * (i + 1))).every(Boolean);
-        if (clear && world.highestSolidY(x + dx * reach, z + dz * reach) === y - 1) return { x: x + dx * reach, y, z: z + dz * reach };
+    const columns: Array<{ x: number; y: number; z: number; away: number }> = [];
+    for (let dx = -2; dx <= 2; dx += 1) {
+      for (let dz = -2; dz <= 2; dz += 1) {
+        const [x, z] = [Math.floor(player.position.x) + dx, Math.floor(player.position.z) + dz];
+        const y = world.highestSolidY(x, z);
+        if ([1, 2, 3, 4, 5].every((dy) => world.get(x, y + dy, z) === 0)) columns.push({ x, y, z, away: Math.hypot(dx, dz) });
       }
     }
-    throw new Error("nowhere level to put a chest beside the spawn point");
+    columns.sort((a, b) => a.away - b.away);
+    if (columns.length < 2) throw new Error("no two open columns around the spawn point");
+    const [chestOn, landOn] = columns;
+    return { chestOn, landOn, above: { x: player.position.x, y: Math.max(player.position.y, chestOn.y, landOn.y) + 4, z: player.position.z } };
   });
-  await placeAt(host, friend, spot, 27 /* BlockId.Chest */, [{ x: spot.x + 0.5, y: spot.y - 0.02, z: spot.z + 0.5 }]);
+  const setFlying = (on: boolean) =>
+    host.evaluate((flying) => {
+      window.__monecraft!.net!.dispatch({ type: "toggleFlight" }); // the server's copy, which clamps the poses…
+      window.__monecraft!.engine.state.player.isFlying = flying; // …and this replica's own gravity
+    }, on);
+  const hover = (column: { x: number; z: number }, y: number) => flyTo(host, { x: column.x + 0.5, y, z: column.z + 0.5 });
+
+  await setFlying(true);
+  await flyTo(host, above);
+  await hover(chestOn, above.y);
+  await hover(chestOn, chestOn.y + 4);
+  const spot = { x: chestOn.x, y: chestOn.y + 1, z: chestOn.z };
+  await placeAt(host, friend, spot, 27 /* BlockId.Chest */, [{ x: spot.x + 0.5, y: spot.y - 0.02, z: spot.z + 0.3 }]);
 
   await host.locator(".game-canvas-wrap canvas").hover();
   await host.evaluate(() => window.__monecraft!.input.forcePointerLock(true));
-  await aimAt(host, { x: spot.x + 0.5, y: spot.y + 0.5, z: spot.z + 0.5 });
+  await aimAt(host, { x: spot.x + 0.5, y: spot.y + 0.9, z: spot.z + 0.3 });
   await poseSettled(host, friend, 30000);
   await host.mouse.down({ button: "right" });
   await host.mouse.up({ button: "right" });
@@ -102,6 +118,10 @@ async function storeInAChest(host: Page, friend: Page): Promise<void> {
   await expect(chest.first()).toHaveAccessibleName(/^Chest slot 1: Chest/, { timeout: 30000 });
   await host.keyboard.press("i");
   await expect(host.getByTestId("chest-grid")).toHaveCount(0);
+
+  await hover(chestOn, above.y);
+  await hover(landOn, above.y);
+  await setFlying(false);
 }
 
 test("two accounts share an online world via an invite link", async ({ browser }) => {
