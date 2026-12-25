@@ -395,6 +395,9 @@
   min-height: 100vh;
   min-height: 100dvh;
   color: var(--mc-text-light);
+  /* The game leaves its light tile on the document; coming back here from it
+     would put light text on a light box. */
+  --mc-tile-panel: none;
 }
 
 .join-page .net-modal-box {
