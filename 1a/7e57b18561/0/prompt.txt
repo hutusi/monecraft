@@ -1,0 +1,57 @@
+codex has reviewed again find some new issues, what do you think? the review report is: 
+
+<pasted_content id="99c1">
+## Re-review — feat/fast-robust-elegant
+
+Reviewed all six follow-up commits through e049f2f. All seven original failure cases now pass, but I found four remaining issues. I'd request changes before merging.
+
+### Findings
+
+P1 — A failing room can still overwrite its last good save
+server/room.ts:741–751
+
+The new abandoned guard only activates after 20 consecutive failed ticks. A queued save or server shutdown during those first 19 failures can still persist partially mutated state.
+
+I reproduced this by releasing an outstanding save after three failed ticks. The broken state reached disk. Releasing it after retirement correctly preserved the good save.
+
+Defer new snapshots from the first failed tick until a successful tick restores confidence in the simulation.
+
+P2 — Fatal renderer errors leave online players connected
+GameShell.tsx:350 · MinecraftGame.tsx:148
+
+The session cleanup handles leaving the online screen, but both renderer initialization failure and a gameplay crash leave that screen mounted.
+
+I reproduced both in Chromium. The socket remained connected until clicking “Back to worlds.” Dispose the session upon terminal failure while preserving connections during dimension travel and recoverable graphics interruptions.
+
+P2 — Reconnecting can extinguish surviving light sources
+blockChanges.ts:91–99 · lighting.ts:297
+
+Removing a normal torch during reconnection can erase the illumination of a nearby surviving redstone torch.
+
+| Block light | Observed | Expected |
+|---|---:|---:|
+| Before reconnect | 12 | 12 |
+| After reconnect | 0 | 7 |
+
+The incremental lighting algorithm needs to restore the intrinsic emission of surviving transparent light sources during removal.
+
+P2 — New cloud-save regression test is flaky
+GameShell.test.tsx:76–77
+
+The test waits for the GET request to start, then immediately asserts that the asynchronous save write completed. It failed in the full suite and again during repeated isolated runs. Wait for the write assertion itself.
+
+### Verification
+
+| Check | Result |
+|---|---|
+| Production build | ✅ Passed |
+| Typecheck | ✅ Passed |
+| Formatting | ✅ Passed |
+| ESLint | ✅ Passed, 2 existing warnings |
+| Bun tests | ❌ 1,653 passed, 1 failed |
+| Playwright | ✅ 42/42 passed |
+
+Recommendation: Fix the persistence race first, then address the other three findings before merging. The original fixes otherwise look sound.
+
+No files were modified during this review.
+</pasted_content id="99c1">
