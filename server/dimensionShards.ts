@@ -37,8 +37,8 @@ export class DimensionShards {
         new GameEngine({
           save: record.save,
           seed: record.seed,
-          worldType: record.worldType as never,
-          difficulty: record.difficulty as never,
+          worldType: record.worldType,
+          difficulty: record.difficulty,
           hardcore: record.hardcore,
           // Explicit: without the override the engine falls back to the
           // save's FIRST player slice, and a world persisted while everyone

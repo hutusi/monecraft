@@ -1,7 +1,9 @@
 import { eq } from "drizzle-orm";
 import { db as liveDb, schema, type Db } from "@/db";
+import { isDifficulty, type Difficulty } from "@/lib/game/difficulties";
 import { readSaveValue, UnreadableSaveError } from "@/lib/game/save";
 import type { SaveData } from "@/lib/game/types";
+import { isWorldType, type WorldType } from "@/lib/world";
 
 /**
  * Room persistence: where a world's row and gzipped v17 save blob live.
@@ -14,8 +16,8 @@ import type { SaveData } from "@/lib/game/types";
 export type WorldRecord = {
   id: string;
   seed: number;
-  worldType: string;
-  difficulty: string;
+  worldType: WorldType;
+  difficulty: Difficulty;
   hardcore: boolean;
   save: SaveData | null;
 };
@@ -105,8 +107,9 @@ export function createDrizzlePersistence(database: Db = liveDb()): Persistence {
       return {
         id: row.id,
         seed: row.seed,
-        worldType: row.worldType,
-        difficulty: row.difficulty,
+        // Free text in the database: an unknown value falls back as a save's would.
+        worldType: isWorldType(row.worldType) ? row.worldType : "default",
+        difficulty: isDifficulty(row.difficulty) ? row.difficulty : "normal",
         hardcore: row.hardcore,
         save: row.saveBlob ? await parseSaveBlob(row.saveBlob) : null
       };

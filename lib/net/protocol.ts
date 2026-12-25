@@ -1,8 +1,10 @@
+import type { Difficulty } from "@/lib/game/difficulties";
 import type { Command } from "@/lib/game/engine/commands";
 import type { GameEvent, PlayerState } from "@/lib/game/engine/state";
 import { ENCHANTMENT_DEFS } from "@/lib/game/enchantments";
 import { ARMOR_SLOTS } from "@/lib/game/items";
 import type { ArmorSlot, DimensionId, EnchantmentId, SavedContainer, SavedMob, SavedPlayer, SavedStat } from "@/lib/game/types";
+import type { WorldType } from "@/lib/world/worldTypes";
 
 /**
  * The client↔game-server wire protocol. Versioned as a whole: a client built
@@ -110,8 +112,8 @@ export type WelcomeMessage = {
   playerId: string;
   worldId: string;
   seed: number;
-  worldType: string;
-  difficulty: string;
+  worldType: WorldType;
+  difficulty: Difficulty;
   hardcore: boolean;
   dayClock: number;
   tick: number;

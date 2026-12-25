@@ -65,8 +65,8 @@ export class Replica {
     const { welcome } = this;
     this.engine = new GameEngine({
       seed: welcome.seed,
-      worldType: welcome.worldType as never,
-      difficulty: welcome.difficulty as never,
+      worldType: welcome.worldType,
+      difficulty: welcome.difficulty,
       hardcore: welcome.hardcore,
       dimension,
       authority: "local",
@@ -358,7 +358,7 @@ export class Replica {
       for (const refund of refunds) this.refundToInventory(refund);
       for (const edit of reverts) this.revertPredictedEdit(edit);
       const { x, y, z } = this.cellOf(idx);
-      if (state.world.get(x, y, z) !== block) state.blockChanges.set(x, y, z, block as never); // relights locally too
+      if (state.world.get(x, y, z) !== block) state.blockChanges.set(x, y, z, block); // relights locally too
     }
     state.blockChanges.drainEditsDetailed(); // server writes must never register as predictions
   }
@@ -384,7 +384,7 @@ export class Replica {
       } else {
         for (const edit of [...mined].reverse()) {
           const { x, y, z } = this.cellOf(edit.idx);
-          state.blockChanges.set(x, y, z, edit.prev as never);
+          state.blockChanges.set(x, y, z, edit.prev);
         }
         state.blockChanges.drainEditsDetailed();
       }
@@ -438,7 +438,7 @@ export class Replica {
     const { state } = this;
     const { x, y, z } = this.cellOf(edit.idx);
     if (edit.block === BlockId.Chest) state.containers.delete(edit.idx);
-    state.blockChanges.set(x, y, z, edit.prev as never);
+    state.blockChanges.set(x, y, z, edit.prev);
   }
 
   // ── drawing ────────────────────────────────────────────────────────────────

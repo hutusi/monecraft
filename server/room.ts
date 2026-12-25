@@ -1,10 +1,12 @@
 import { GameEngine, type DispatchOptions } from "@/lib/game/engine/GameEngine";
 import type { Command } from "@/lib/game/engine/commands";
+import type { Difficulty } from "@/lib/game/difficulties";
 import { isGameMode } from "@/lib/game/gameModes";
 import { MELEE_REWIND_MAX_TICKS } from "./mobHistory";
 import { createFixedTicker, TICK_SECONDS, type FixedTicker } from "@/lib/game/engine/tickDriver";
 import { restorePlayerDimension, inventorySlotsSnapshot } from "@/lib/game/save";
 import type { DimensionId, SavedPlayer, SaveData } from "@/lib/game/types";
+import type { WorldType } from "@/lib/world/worldTypes";
 import { eventsFor } from "@/lib/game/engine/eventScope";
 import type { PlayerState } from "@/lib/game/engine/state";
 import { encodeServerMessage, gzipWorldSync, qAng, qPos } from "@/lib/net/codec";
@@ -108,8 +110,8 @@ export type CommandLogEntry =
 export type RoomLogDump = {
   worldId: string;
   seed: number;
-  worldType: string;
-  difficulty: string;
+  worldType: WorldType;
+  difficulty: Difficulty;
   hardcore: boolean;
   tick: number;
   entries: CommandLogEntry[];
