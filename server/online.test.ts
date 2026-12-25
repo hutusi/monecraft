@@ -4,6 +4,7 @@ import { CHEST_SLOTS, EYE_HEIGHT, MAX_OXYGEN } from "@/lib/game/config";
 import { CONTAINER_SLOT_BASE } from "@/lib/game/engine/commands";
 import { EVENT_SCOPE } from "@/lib/game/engine/eventScope";
 import { pushMob } from "@/lib/game/engine/systems/spawnDirector";
+import { restoreVehicle } from "@/lib/game/engine/systems/vehicles";
 import { ARMOR_SLOTS, createEmptySlot, createSlot, ITEM_DEFS } from "@/lib/game/items";
 import { TRADES, tradeProfession } from "@/lib/game/trades";
 import type { InventorySlot } from "@/lib/game/types";
@@ -416,5 +417,28 @@ describe("the bars online", () => {
     await online.exchange(40);
     expect(alice.there.oxygen).toBe(MAX_OXYGEN);
     expect(alice.here.oxygen).toBe(MAX_OXYGEN); // exactly full, or the bar never hides
+  });
+});
+
+describe("someone joining between two ticks", () => {
+  test("takes no news away from the players already there", async () => {
+    online = await openOnlineRoom();
+    const alice = await online.join("alice", "owner");
+    const { state } = online.room.engine;
+    pushMob(state, "sheep", false, 40, 60, 40, () => 0.5);
+    const mob = state.mobs[state.mobs.length - 1];
+    await online.exchange(2);
+
+    // What a command does to the world waits for the next tick to be told…
+    const { x, y, z } = alice.there.position;
+    restoreVehicle(state, "raft", x + 5, y, z, 1);
+    const raft = state.vehicles[state.vehicles.length - 1];
+    mob.hp = 1;
+    await online.join("bob"); // …and Bob's whole-world sync comes first.
+    await online.exchange(2);
+
+    const seen = alice.session.engine.state;
+    expect(seen.vehicles.map((vehicle) => vehicle.id)).toContain(raft.id);
+    expect(seen.mobs.find((each) => each.id === mob.id)!.hp).toBe(1);
   });
 });

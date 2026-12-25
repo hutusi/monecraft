@@ -6,7 +6,7 @@ import { createFixedTicker, TICK_SECONDS, type FixedTicker } from "@/lib/game/en
 import { restorePlayerDimension, inventorySlotsSnapshot, serializeMobs, serializeContainers, serializeLootedChests } from "@/lib/game/save";
 import type { DimensionId, DimensionSection, SavedPlayer, SaveData } from "@/lib/game/types";
 import { eventsFor } from "@/lib/game/engine/eventScope";
-import type { PlayerState } from "@/lib/game/engine/state";
+import type { MobState, PlayerState, VehicleState } from "@/lib/game/engine/state";
 import { encodeServerMessage, gzipWorldSync, qAng, qPos } from "@/lib/net/codec";
 import {
   CLOSE_KICKED,
@@ -149,6 +149,32 @@ export type RoomLogDump = {
   tick: number;
   entries: CommandLogEntry[];
 };
+
+function mobPoseOf(mob: MobState): MobPose {
+  return {
+    id: mob.id,
+    kind: mob.kind,
+    hostile: mob.hostile,
+    x: qPos(mob.position.x),
+    y: qPos(mob.position.y),
+    z: qPos(mob.position.z),
+    yaw: qAng(mob.yaw),
+    hp: mob.hp,
+    moveSpeed: mob.moveSpeed
+  };
+}
+
+function vehiclePoseOf(vehicle: VehicleState): VehiclePose {
+  return {
+    id: vehicle.id,
+    kind: vehicle.kind,
+    x: qPos(vehicle.position.x),
+    y: qPos(vehicle.position.y),
+    z: qPos(vehicle.position.z),
+    yaw: qAng(vehicle.yaw),
+    riderId: vehicle.rider
+  };
+}
 
 export class Room {
   readonly worldId: string;
@@ -867,7 +893,7 @@ export class Room {
         events,
         blocks,
         mobPoses: this.collectMobPoses(shard, false),
-        vehiclePoses: this.collectVehiclePoses(shard, false),
+        vehiclePoses: this.collectVehiclePoses(shard),
         projectilePoses,
         includeProjectiles
       });
@@ -978,8 +1004,10 @@ export class Room {
       blockEntities: serializeContainers(state.containers),
       lootedChests: serializeLootedChests(state.lootedWorldgenChests),
       mobs: serializeMobs(state.mobs),
-      liveMobs: this.collectMobPoses(shard, true),
-      vehicles: this.collectVehiclePoses(shard, true),
+      // Everything as it is now, for one client: it must not count as told to the
+      // others, who still need whatever changed since the last tick.
+      liveMobs: state.mobs.map(mobPoseOf),
+      vehicles: state.vehicles.map(vehiclePoseOf),
       projectiles: this.collectProjectilePoses(shard),
       players: this.roster()
     };
@@ -1012,17 +1040,7 @@ export class Room {
       // Delta frames go at half rate (10 Hz) — keyframes always carry everything.
       if (!keyframe && (!moved || this.tickCount % 2 !== 0)) continue;
       shard.mobShadow.set(mob.id, { x: mob.position.x, y: mob.position.y, z: mob.position.z, hp: mob.hp });
-      out.push({
-        id: mob.id,
-        kind: mob.kind,
-        hostile: mob.hostile,
-        x: qPos(mob.position.x),
-        y: qPos(mob.position.y),
-        z: qPos(mob.position.z),
-        yaw: qAng(mob.yaw),
-        hp: mob.hp,
-        moveSpeed: mob.moveSpeed
-      });
+      out.push(mobPoseOf(mob));
     }
     if (keyframe) {
       const alive = new Set(shard.engine.state.mobs.map((m) => m.id));
@@ -1032,11 +1050,12 @@ export class Room {
   }
 
   /**
-   * Vehicle poses. `force` (join sync) emits every boat; otherwise only those
-   * whose position/yaw/rider changed since the last broadcast (deadband — a
-   * parked raft costs nothing). Vehicles never despawn, so no absence-pruning.
+   * The vehicles whose position/yaw/rider changed since the last broadcast
+   * (deadband — a parked raft costs nothing). They never despawn, so no
+   * absence-pruning; and no keyframe repeats them, so a change missed here stays
+   * missed until the next one.
    */
-  private collectVehiclePoses(shard: DimensionShard, force: boolean): VehiclePose[] {
+  private collectVehiclePoses(shard: DimensionShard): VehiclePose[] {
     const out: VehiclePose[] = [];
     for (const vehicle of shard.engine.state.vehicles) {
       const riderId = vehicle.rider;
@@ -1046,17 +1065,9 @@ export class Room {
         (vehicle.position.x - shadow.x) ** 2 + (vehicle.position.y - shadow.y) ** 2 + (vehicle.position.z - shadow.z) ** 2 > MOB_DEADBAND_SQ ||
         vehicle.yaw !== shadow.yaw ||
         riderId !== shadow.riderId;
-      if (!force && !moved) continue;
+      if (!moved) continue;
       shard.vehicleShadow.set(vehicle.id, { x: vehicle.position.x, y: vehicle.position.y, z: vehicle.position.z, yaw: vehicle.yaw, riderId });
-      out.push({
-        id: vehicle.id,
-        kind: vehicle.kind,
-        x: qPos(vehicle.position.x),
-        y: qPos(vehicle.position.y),
-        z: qPos(vehicle.position.z),
-        yaw: qAng(vehicle.yaw),
-        riderId
-      });
+      out.push(vehiclePoseOf(vehicle));
     }
     return out;
   }
