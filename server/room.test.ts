@@ -1364,11 +1364,11 @@ describe("room persistence", () => {
     persistence.storeWorld = () => new Promise<void>((resolve) => (release = resolve));
 
     const inFlight = room.persist();
-    (room as unknown as { dirtySinceStore: boolean }).dirtySinceStore = true; // an edit lands mid-write
+    (room as unknown as { saves: { dirty: boolean } }).saves.dirty = true; // an edit lands mid-write
     release();
     await inFlight;
 
-    expect((room as unknown as { dirtySinceStore: boolean }).dirtySinceStore).toBe(true);
+    expect((room as unknown as { saves: { dirty: boolean } }).saves.dirty).toBe(true);
   }, 120_000);
 
   // An occupied room persists every interval, so a DB outage must not spray
@@ -1393,7 +1393,7 @@ describe("room persistence", () => {
     }
 
     expect(unhandled).toBeNull(); // the rejection was handled, not leaked
-    expect((room as unknown as { dirtySinceStore: boolean }).dirtySinceStore).toBe(true); // re-marked for retry
+    expect((room as unknown as { saves: { dirty: boolean } }).saves.dirty).toBe(true); // re-marked for retry
   }, 120_000);
 
   // Terminal shutdown must QUIESCE before its final write — stop the ticker and
