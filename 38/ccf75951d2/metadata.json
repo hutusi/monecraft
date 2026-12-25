@@ -1,0 +1,30 @@
+{
+  "cli_version": "0.7.5",
+  "checkpoint_id": "38ccf75951d2",
+  "strategy": "manual-commit",
+  "branch": "fix/online-panels-and-events",
+  "checkpoints_count": 0,
+  "files_touched": [
+    "lib/game/engine/eventScope.ts",
+    "lib/game/engine/state.ts",
+    "lib/game/engine/systems/fishing.test.ts",
+    "lib/game/engine/systems/fishing.ts",
+    "lib/game/render/GameRenderer.ts",
+    "server/online.test.ts"
+  ],
+  "sessions": [
+    {
+      "metadata": "/38/ccf75951d2/0/metadata.json",
+      "transcript": "/38/ccf75951d2/0/full.jsonl",
+      "content_hash": "/38/ccf75951d2/0/content_hash.txt",
+      "prompt": ""
+    }
+  ],
+  "token_usage": {
+    "input_tokens": 0,
+    "cache_creation_tokens": 0,
+    "cache_read_tokens": 0,
+    "output_tokens": 0,
+    "api_call_count": 0
+  }
+}
