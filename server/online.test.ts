@@ -311,3 +311,27 @@ describe("whose event it is", () => {
     expect(personal.filter((event) => event.playerId === undefined)).toEqual([]);
   });
 });
+
+describe("one player's doings leave the others alone", () => {
+  test("a respawn takes back only that player's thrown spears", async () => {
+    online = await openOnlineRoom();
+    const alice = await online.join("alice", "owner");
+    const bob = await online.join("bob");
+    const { state } = online.room.engine;
+    const spear = (id: number, owner: string) => ({
+      id,
+      itemId: "stone_spear",
+      position: alice.there.position.clone().setY(120),
+      velocity: alice.there.velocity.clone(),
+      damage: 1,
+      age: 0,
+      owner,
+      stuckTimer: null
+    });
+    state.thrownSpears = [spear(1, "alice"), spear(2, "bob")];
+    alice.there.isDead = true;
+    alice.there.respawnTimer = 0;
+    tickRoom(online.room);
+    expect(state.thrownSpears.map((s) => s.owner)).toEqual([bob.id]);
+  });
+});

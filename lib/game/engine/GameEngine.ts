@@ -1812,7 +1812,7 @@ export class GameEngine {
     player.pitch = 0;
     clearEffects(player);
     resetMining(player);
-    state.thrownSpears = [];
+    state.thrownSpears = state.thrownSpears.filter((spear) => spear.owner !== player.id); // everyone else's fly on
     player.fishing = null;
     this.emit({ type: "respawned" }, player.id);
   }
