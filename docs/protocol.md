@@ -70,6 +70,8 @@ in between would be in neither.)
   900 ms), while damage/knockback/kill-credit act on the live mob. Anything
   degenerate (unstamped, future, too stale, mob spawned since) degrades to
   live selection.
+- `closePanels` as a `cmd` — the player closed a panel the server had opened
+  (see **Panels** below).
 - `chat` (≤256 chars, 3/s), `ping`, `resync`.
 - `kick { targetId }` — **owner-only**: eject a player. The server re-checks
   the sender's ticket `role` (same gate as the owner-wide `setDifficulty`/
@@ -90,7 +92,7 @@ in between would be in neither.)
   clock every second, and `self`: the private, server-authoritative delta of
   YOUR state (inventory/hearts/hunger/xp/effects/…), sent only on change.
 - `mobsKeyframe` every 5s (drift correction), `playerJoined`/`playerLeft`,
-  `container` (open-chest updates), `chat`, `pong`, `forcePose`.
+  `container` (what is in the recipient's open chest, see **Panels**), `chat`, `pong`, `forcePose`.
 
 **Vehicles & mounted riders (v2).** A vehicle's pose (`VehiclePose`: id, kind,
 x/y/z, yaw, riderId) replicates on `vp` and in the join `worldSync` (keyed by
@@ -102,6 +104,19 @@ stream is rejected without a `forcePose` correction, and the `SelfDelta`
 carries `mountedVehicleId` (on mount/dismount) plus the authoritative `x/y/z`
 (while mounted). The replica adopts that mount state and snaps to the position,
 skipping its own motion integration until it dismounts.
+
+**Panels.** Using a chest, a station or a villager is decided on the server, so
+the server is what opens the panel: `self.panel` carries
+`{ station, profession, container }` on the tick it opens and `null` on the tick
+it closes. A chest's slots go ahead of that tick in a `container` message, so the
+panel never shows up empty, and again to everyone looking into that chest
+whenever they change. A player with a panel open can't mine or attack, so the
+client must say when it was closed: it sends `closePanels`, which is safe to
+repeat where a toggle would not be. The server closes a panel itself when the
+player dies or the chest is gone. The player's own inventory screen is known only
+to their client, so a `null` never closes it. All of this came after v4 without a
+version bump: an older server drops the unknown command and an older client
+ignores the unknown field, and either way chests just don't open.
 
 **Dimensions (v4).** A room simulates one engine **per active dimension**
 (overworld always; the nether lazily), and every tick channel is scoped to

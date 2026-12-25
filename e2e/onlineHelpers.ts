@@ -204,3 +204,119 @@ export async function walkToDiggableGround(page: Page): Promise<void> {
   if (!site) throw new Error("no clear solid-surface column within 24 blocks to dig on");
   await walkTo(page, { x: site.x + 0.5, y: site.y + 1, z: site.z + 0.5 });
 }
+
+/** Aims the replica player's eye ray at a world point (yaw/pitch convention from lookDirection). */
+export async function aimAt(page: Page, target: { x: number; y: number; z: number }): Promise<void> {
+  await page.evaluate((t) => {
+    const s = window.__monecraft!.engine.state;
+    const eye = { x: s.player.position.x, y: s.player.position.y + 1.62, z: s.player.position.z };
+    const dx = t.x - eye.x;
+    const dy = t.y - eye.y;
+    const dz = t.z - eye.z;
+    const len = Math.hypot(dx, dy, dz);
+    s.player.pitch = Math.asin(dy / len);
+    s.player.yaw = Math.atan2(-dx, -dz);
+  }, target);
+}
+
+/**
+ * Places the selected block at a cell through the REAL wire path (aim → the
+ * routed placeBlock cmd → server raycast → journal broadcast) and confirms it
+ * on the OTHER player's replica — the placer's own world can briefly show an
+ * optimistic prediction the server rejected, but only a server-confirmed edit
+ * ever reaches the witness. Aim candidates cover the two support geometries:
+ * onto the top face of the block below, or out of a horizontal neighbor's
+ * side face. Each dispatch is gated on poseSettled (see above), and the whole
+ * candidate list gets three rounds before giving up.
+ */
+export async function placeAt(
+  placer: Page,
+  witness: Page,
+  cell: { x: number; y: number; z: number },
+  blockId: number,
+  aims: Array<{ x: number; y: number; z: number }>
+): Promise<void> {
+  for (let round = 0; round < 3; round += 1) {
+    for (const aim of aims) {
+      await aimAt(placer, aim);
+      try {
+        await poseSettled(placer, witness);
+      } catch {
+        /* stream is crawling — the dispatch below still gets its chance */
+      }
+      await placer.evaluate(() => window.__monecraft!.net!.dispatch({ type: "placeBlock" }));
+      // Fast path: the witness's replica saw the journal broadcast.
+      try {
+        await expect.poll(() => witness.evaluate((c) => window.__monecraft!.engine.state.world.get(c.x, c.y, c.z), cell), { timeout: 6000 }).toBe(blockId);
+        return;
+      } catch {
+        /* the ray clipped a different face — or the witness is sluggish */
+      }
+      // Fallback: the placer's own view is server-confirmed once the block
+      // outlives the prediction window (PREDICTION_TIMEOUT_MAX_MS) — an
+      // unconfirmed optimistic edit reverts by then, so a survivor is truth
+      // even when the witness page is being starved by the runner. Ignition's
+      // two-page portal poll still guarantees end-to-end replication.
+      const readCell = () => placer.evaluate((c) => window.__monecraft!.engine.state.world.get(c.x, c.y, c.z), cell);
+      if ((await readCell()) === blockId) {
+        await placer.waitForTimeout(5500);
+        if ((await readCell()) === blockId) return;
+      }
+    }
+  }
+  const debug = await placer.evaluate((c) => {
+    const s = window.__monecraft!.engine.state;
+    const p = s.player;
+    return {
+      pose: { x: p.position.x, y: p.position.y, z: p.position.z, yaw: p.yaw, pitch: p.pitch },
+      placerSees: s.world.get(c.x, c.y, c.z),
+      held: p.inventory[p.selectedSlot]?.id ?? null,
+      net: window.__monecraft!.net?.status()
+    };
+  }, cell);
+  throw new Error(`could not place block ${blockId} at ${JSON.stringify(cell)}; placer=${JSON.stringify(debug)}`);
+}
+
+/**
+ * Puts a creative-palette item IN HAND: give → swap into a hotbar slot →
+ * select. creativeGiveItem fills the lowest empty slot, which on a fresh
+ * player is BEYOND the hotbar (the starter kit fills slots 0–8), and
+ * selectSlot refuses non-hotbar indices — so the swap is load-bearing. Every
+ * step round-trips the server (the SelfDelta echoes confirm).
+ */
+export async function holdItem(page: Page, itemId: string, hotbarIndex: number): Promise<void> {
+  // creativeGiveItem is not a LOCAL_COMMAND and has no optimistic path, so the
+  // item appears only after a full cmd → server → SelfDelta → client round-trip.
+  // On a build-slammed shared runner that echo can lag well past the 10 s a
+  // single poll once allowed (the rest of the suite budgets 30–45 s for such
+  // hops). Re-dispatch across three ~10 s rounds — the way placeAt retries — so
+  // one slow or dropped echo self-heals instead of failing the run. A duplicate
+  // give (if the first was merely slow) is harmless: it fills another slot and
+  // findIndex still returns the first.
+  const slotOf = () => page.evaluate((id) => window.__monecraft!.engine.state.player.inventory.findIndex((slot) => slot?.id === id), itemId);
+  let gave = false;
+  for (let round = 0; round < 3 && !gave; round += 1) {
+    await page.evaluate((id) => window.__monecraft!.net!.dispatch({ type: "creativeGiveItem", itemId: id }), itemId);
+    try {
+      await expect.poll(slotOf, { timeout: 10000 }).toBeGreaterThanOrEqual(0);
+      gave = true;
+    } catch {
+      if (round === 2) throw new Error(`creativeGiveItem "${itemId}" never echoed after 3 dispatches`);
+    }
+  }
+  await page.evaluate(
+    ({ id, to }) => {
+      const s = window.__monecraft!.engine.state;
+      const from = s.player.inventory.findIndex((slot) => slot?.id === id);
+      if (from !== to) window.__monecraft!.net!.dispatch({ type: "swapSlots", from, to });
+      window.__monecraft!.net!.dispatch({ type: "selectSlot", index: to });
+    },
+    { id: itemId, to: hotbarIndex }
+  );
+  // 30 s like the suite's other network-hop polls: the swap + select is another
+  // server round-trip, and this fires right after the portal build has hammered
+  // the shared server.
+  await expect
+    .poll(() => page.evaluate((to) => window.__monecraft!.engine.state.player.inventory[to]?.id ?? null, hotbarIndex), { timeout: 30000 })
+    .toBe(itemId);
+}

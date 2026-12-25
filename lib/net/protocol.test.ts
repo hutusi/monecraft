@@ -82,6 +82,10 @@ describe("client message validation", () => {
     expect(long && long.t === "chat" ? long.text.length : 0).toBe(256);
   });
 
+  test("closing a panel the server opened crosses the wire", () => {
+    expect(readCommand({ type: "closePanels", extra: 1 })).toEqual({ type: "closePanels" });
+  });
+
   test("the command allow-list drops local-presentation and malformed commands", () => {
     expect(readCommand({ type: "pause" })).toBeNull(); // never on the wire
     expect(readCommand({ type: "toggleDebug" })).toBeNull();

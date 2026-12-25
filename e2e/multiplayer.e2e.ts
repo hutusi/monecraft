@@ -1,5 +1,16 @@
 import { expect, test, type Page } from "@playwright/test";
-import { createOnlineProfile, poseSettled, signUp, TWO_BROWSER_VIEWPORT, waitForOnlineGame, walkToDiggableGround, watchErrors } from "./onlineHelpers";
+import {
+  aimAt,
+  createOnlineProfile,
+  holdItem,
+  placeAt,
+  poseSettled,
+  signUp,
+  TWO_BROWSER_VIEWPORT,
+  waitForOnlineGame,
+  walkToDiggableGround,
+  watchErrors
+} from "./onlineHelpers";
 
 /**
  * The full co-op journey against the real online stack: the Next app backed
@@ -45,6 +56,52 @@ async function forceDigStraightDown(page: Page): Promise<void> {
     p.pitch = Math.asin(dy / len);
     p.yaw = Math.atan2(-dx, -dz);
   });
+}
+
+/**
+ * Puts a chest down beside the host and uses it the way a player does: real
+ * right-click, real clicks on the slots, the inventory key to close. The server
+ * decides every step, so nothing here shows until its answer is back. The dig
+ * that follows is the other half: a server that still thought the panel open
+ * would refuse it.
+ */
+async function storeInAChest(host: Page, friend: Page): Promise<void> {
+  await host.waitForFunction(() => window.__monecraft!.engine.state.player.onGround === true, undefined, { timeout: 20000 });
+  await holdItem(host, "chest", 0);
+  // A column two or three steps away, level with the host's feet, with nothing in between.
+  const spot = await host.evaluate(() => {
+    const { world, player } = window.__monecraft!.engine.state;
+    const [x, y, z] = [Math.floor(player.position.x), Math.floor(player.position.y + 0.01), Math.floor(player.position.z)];
+    const open = (cx: number, cz: number) => [0, 1, 2].every((dy) => world.get(cx, y + dy, cz) === 0);
+    for (const reach of [2, 3]) {
+      for (const [dx, dz] of [
+        [1, 0],
+        [-1, 0],
+        [0, 1],
+        [0, -1]
+      ]) {
+        const clear = Array.from({ length: reach }, (_, i) => open(x + dx * (i + 1), z + dz * (i + 1))).every(Boolean);
+        if (clear && world.highestSolidY(x + dx * reach, z + dz * reach) === y - 1) return { x: x + dx * reach, y, z: z + dz * reach };
+      }
+    }
+    throw new Error("nowhere level to put a chest beside the spawn point");
+  });
+  await placeAt(host, friend, spot, 27 /* BlockId.Chest */, [{ x: spot.x + 0.5, y: spot.y - 0.02, z: spot.z + 0.5 }]);
+
+  await host.locator(".game-canvas-wrap canvas").hover();
+  await host.evaluate(() => window.__monecraft!.input.forcePointerLock(true));
+  await aimAt(host, { x: spot.x + 0.5, y: spot.y + 0.5, z: spot.z + 0.5 });
+  await poseSettled(host, friend, 30000);
+  await host.mouse.down({ button: "right" });
+  await host.mouse.up({ button: "right" });
+  const chest = host.getByTestId("chest-grid").getByRole("button");
+  await expect(chest).toHaveCount(27, { timeout: 30000 });
+
+  await host.getByTestId("hotbar-grid").getByRole("button").first().click();
+  await chest.first().click();
+  await expect(chest.first()).toHaveAccessibleName(/^Chest slot 1: Chest/, { timeout: 30000 });
+  await host.keyboard.press("i");
+  await expect(host.getByTestId("chest-grid")).toHaveCount(0);
 }
 
 test("two accounts share an online world via an invite link", async ({ browser }) => {
@@ -126,6 +183,10 @@ test("two accounts share an online world via an invite link", async ({ browser }
   // any latency, so its later dig has real solid ground under it.
   await walkToDiggableGround(friend);
 
+  // ── a chest opens, takes an item, and closes ─────────────────────────────
+  await host.bringToFront();
+  await storeInAChest(host, friend);
+
   // ── a block edit crosses the wire ─────────────────────────────────────────
   // The host digs straight down. The host's own journal entry may be its
   // PREDICTED break (replica mining commits locally now), so the proof that
@@ -140,11 +201,13 @@ test("two accounts share an online world via an invite link", async ({ browser }
   } catch {
     /* pose stream is crawling — the held dig streams the aim anyway */
   }
+  const editsOf = (page: Page) => page.evaluate(() => window.__monecraft!.engine.state.blockChanges.changes().length);
+  const editsBefore = Math.max(await editsOf(host), await editsOf(friend)); // the chest is one
   await host.mouse.down();
   for (const page of [host, friend]) {
     // 45s: the friend's copy arrives over the wire, and a slammed runner (the
     // Bun game server shares the box) has lagged that hop past 30s.
-    await expect.poll(() => page.evaluate(() => window.__monecraft!.engine.state.blockChanges.changes().length), { timeout: 45000 }).toBeGreaterThan(0);
+    await expect.poll(() => editsOf(page), { timeout: 45000 }).toBeGreaterThan(editsBefore);
   }
   await host.mouse.up();
 
