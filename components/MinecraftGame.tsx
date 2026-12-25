@@ -125,7 +125,7 @@ export default function MinecraftGame({ world, profile, initialSave, online, onQ
     toggleCameraView,
     clearControlKeys,
     touchMode,
-    updateTouchSettings,
+    updateTouchMode,
     unstuckNow
   } = useMinecraftGame({ world, profile, initialSave, online, onReloadWorld, onFirstFrame });
 
@@ -300,7 +300,7 @@ export default function MinecraftGame({ world, profile, initialSave, online, onQ
           skinId={skinId}
           onSkinChange={updateSkin}
           touchMode={touchMode}
-          onTouchModeChange={(mode) => updateTouchSettings({ mode })}
+          onTouchModeChange={updateTouchMode}
           touchActive={touchControls !== null}
           onUnstuck={() => {
             unstuckNow();
