@@ -1,0 +1,27 @@
+{
+  "cli_version": "0.7.5",
+  "checkpoint_id": "d2277e7ac860",
+  "strategy": "manual-commit",
+  "branch": "refactor/session-and-room",
+  "checkpoints_count": 0,
+  "files_touched": [
+    "server/room.test.ts",
+    "server/room.ts",
+    "server/saveScheduler.ts"
+  ],
+  "sessions": [
+    {
+      "metadata": "/d2/277e7ac860/0/metadata.json",
+      "transcript": "/d2/277e7ac860/0/full.jsonl",
+      "content_hash": "/d2/277e7ac860/0/content_hash.txt",
+      "prompt": "/d2/277e7ac860/0/prompt.txt"
+    }
+  ],
+  "token_usage": {
+    "input_tokens": 12,
+    "cache_creation_tokens": 15076,
+    "cache_read_tokens": 1390037,
+    "output_tokens": 7071,
+    "api_call_count": 5
+  }
+}
