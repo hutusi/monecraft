@@ -1,0 +1,26 @@
+{
+  "cli_version": "0.7.5",
+  "checkpoint_id": "1f120f4a47cb",
+  "strategy": "manual-commit",
+  "branch": "feat/fast-robust-elegant",
+  "checkpoints_count": 1,
+  "files_touched": [
+    "lib/world/lighting.test.ts",
+    "lib/world/lighting.ts"
+  ],
+  "sessions": [
+    {
+      "metadata": "/1f/120f4a47cb/0/metadata.json",
+      "transcript": "/1f/120f4a47cb/0/full.jsonl",
+      "content_hash": "/1f/120f4a47cb/0/content_hash.txt",
+      "prompt": "/1f/120f4a47cb/0/prompt.txt"
+    }
+  ],
+  "token_usage": {
+    "input_tokens": 338,
+    "cache_creation_tokens": 1970368,
+    "cache_read_tokens": 37272966,
+    "output_tokens": 374611,
+    "api_call_count": 163
+  }
+}
