@@ -6,7 +6,7 @@ import { readAudioSettings, writeAudioSettings } from "@/lib/game/audio/settings
 import { AUTOSAVE_INTERVAL_MS, HOTBAR_SLOTS, MAX_HUNGER, MAX_HEARTS, MAX_OXYGEN } from "@/lib/game/config";
 import { eventsFor } from "@/lib/game/engine/eventScope";
 import { GameEngine } from "@/lib/game/engine/GameEngine";
-import type { GameApi, GameSnapshot } from "@/lib/game/engine/state";
+import type { GameSnapshot } from "@/lib/game/engine/state";
 import { createAccumulator } from "@/lib/game/engine/tickDriver";
 import { createInputController, type InputController } from "@/lib/game/input/inputController";
 import { createTouchInputController, type TouchControlsApi } from "@/lib/game/input/touchInputController";
@@ -16,13 +16,12 @@ import { getSkinPreset, type SkinId } from "@/lib/game/playerSkins";
 import { type Profile, setProfileSkin } from "@/lib/game/profiles";
 import { createEmptyArmorEquipment, createInitialInventory } from "@/lib/game/items";
 import { eventFeedback } from "@/lib/game/play/eventFeedback";
+import { createWorldPersistence } from "@/lib/game/play/persistence";
+import { createToaster } from "@/lib/game/play/toaster";
 import { RECIPES } from "@/lib/game/recipes";
 import { DIMENSION_PROFILES } from "@/lib/game/render/dimensionProfiles";
 import { GameRenderer } from "@/lib/game/render/GameRenderer";
 import { createMinimapRenderer, type MinimapRenderer } from "@/lib/game/render/minimap";
-import { worldSaves } from "@/lib/game/saveStore";
-import { pushSave } from "@/lib/game/cloudSaves";
-import { createCloudPushQueue, type CloudPushQueue } from "@/lib/game/cloudPushQueue";
 import type { ArmorSlot, EnchantmentId, Recipe, SaveData } from "@/lib/game/types";
 import type { GameMode } from "@/lib/game/gameModes";
 import type { Difficulty } from "@/lib/game/difficulties";
@@ -89,22 +88,6 @@ declare global {
   }
 }
 
-function persistGame(api: GameApi, worldId: string, onMessage: (text: string) => void): void {
-  let data: SaveData;
-  try {
-    data = api.serialize();
-  } catch {
-    onMessage("Save failed");
-    return;
-  }
-  // Queued latest-wins write; the toast fires when the data (or newer) is
-  // durably committed, and a remount read is ordered after it by the store.
-  void worldSaves.write(worldId, data).then(
-    () => onMessage("Saved"),
-    () => onMessage("Save failed")
-  );
-}
-
 /**
  * One mounted game = one world played by one profile. The owning shell remounts
  * this hook (via a React `key` on the world id) to switch worlds, so the
@@ -125,8 +108,6 @@ export type UseMinecraftGameOptions = {
    * pose stream flushes each frame. Absent = classic offline single-player.
    */
   online?: NetworkSession;
-  /** Leave this world and return to the world list (the shell unmounts us). */
-  onQuitToWorlds: () => void;
   /** Re-read this world from disk by forcing a fresh mount (used by Load/Reset). */
   onReloadWorld: () => void;
   /** Called once there is something to look at: the first frame, or an error panel instead of one. */
@@ -134,19 +115,23 @@ export type UseMinecraftGameOptions = {
 };
 
 export function useMinecraftGame(opts: UseMinecraftGameOptions) {
-  // The owning shell keys this hook by world id, so the world is fixed for the
-  // mount's life; capturing it once in refs lets the long-lived rAF/autosave
-  // effect read the world id and seed without re-subscribing.
-  const worldIdRef = useRef(opts.world.id);
-  const initialSaveRef = useRef(opts.initialSave);
-  const worldSeedRef = useRef(opts.world.seed);
-  const worldTypeRef = useRef(opts.world.worldType);
-  const worldModeRef = useRef(opts.world.gameMode);
-  const worldDifficultyRef = useRef(opts.world.difficulty);
-  const worldHardcoreRef = useRef(opts.world.hardcore);
+  // The shell keys the game by world, session and dimension, so what this mount
+  // was given first is what it plays: later renders can't change the world under it.
+  const [mount] = useState(opts);
+  const { world, online = null } = mount;
   const [ctx, setCtx] = useState<GameContext | null>(null);
   const [locked, setLocked] = useState(false);
-  const [saveMessage, setSaveMessage] = useState("");
+  const [toast, setToast] = useState("");
+  const [toaster] = useState(() => createToaster(setToast));
+  const [persistence] = useState(() =>
+    createWorldPersistence({
+      worldId: world.id,
+      cloudId: world.cloudId,
+      serverOwned: online !== null,
+      say: toaster.show,
+      remount: mount.onReloadWorld
+    })
+  );
   const [rendererError, setRendererError] = useState<string | null>(null);
   /** Set when an error stopped the game loop; `rewinds` = the state in memory is not to be saved. */
   const [crash, setCrash] = useState<{ rewinds: boolean } | null>(null);
@@ -168,20 +153,6 @@ export function useMinecraftGame(opts: UseMinecraftGameOptions) {
   const [skinId, setSkinId] = useState<SkinId>(opts.profile.skinId);
   const skinIdRef = useRef(skinId);
   const rendererRef = useRef<GameRenderer | null>(null);
-  // Pending UI timers (flash messages, world-reload defers) so they can be
-  // cancelled on unmount instead of firing setState/onReloadWorld after teardown.
-  const pendingTimeoutsRef = useRef<Set<number>>(new Set());
-  // The single in-flight toast-clear timer, so a new message cancels the old one's
-  // clear instead of letting an earlier (shorter) timer wipe it early.
-  const messageClearRef = useRef<number | null>(null);
-  // Set by Load/Reset before they force a remount: those want to re-read (or
-  // discard) the on-disk save, so the unmount must NOT persist the live state
-  // over it. Consumed once by the cleanup; every other unmount saves.
-  const skipUnmountSaveRef = useRef(false);
-  // The shell's remount trigger, fixed for the mount's life (like the world id);
-  // a ref so the rAF event drain can fire portal travel without an opts dep.
-  const onReloadWorldRef = useRef(opts.onReloadWorld);
-  const onFirstFrameRef = useRef(opts.onFirstFrame);
 
   // Audio is a global preference loaded after mount: render never touches
   // localStorage (SSR), and the setState hops a microtask like the
@@ -260,43 +231,35 @@ export function useMinecraftGame(opts: UseMinecraftGameOptions) {
     [opts.profile.id]
   );
 
-  // The session is fixed for the mount (the shell keys the game subtree).
-  const onlineRef = useRef(opts.online ?? null);
-  // A cloud-linked single-player world (WorldMeta.cloudId) mirrors its save to
-  // the server on every local save. `cloudConflict` latches once another device
-  // wins a write, so we stop pushing (and warn once) rather than clobber theirs.
-  const cloudIdRef = useRef(opts.world.cloudId ?? null);
-  const cloudConflictRef = useRef(false);
-  // Built on first push (it needs the cloud id) and held in a ref, so an
-  // in-flight upload outlives the unmount that queued it.
-  const pushQueueRef = useRef<CloudPushQueue | null>(null);
-
   // Callback ref: the engine boots as soon as the canvas mount exists. A ref
   // callback runs during commit, where side effects and setState are legal.
-  const attachMount = useCallback((node: HTMLDivElement | null) => {
-    if (!node) {
-      setCtx(null);
-      return;
-    }
-    // Online: the session already holds the synced replica engine. Offline: a
-    // saved blob carries its own seed + type + mode + difficulty (engine
-    // prefers them); a fresh world boots from the world's stored values. The
-    // blob was preloaded by the shell — IndexedDB reads are async, so they
-    // can't happen here in the commit-phase callback.
-    setCtx({
-      engine:
-        onlineRef.current?.engine ??
-        new GameEngine({
-          save: initialSaveRef.current,
-          seed: worldSeedRef.current,
-          worldType: worldTypeRef.current,
-          gameMode: worldModeRef.current,
-          difficulty: worldDifficultyRef.current,
-          hardcore: worldHardcoreRef.current
-        }),
-      node
-    });
-  }, []);
+  const attachMount = useCallback(
+    (node: HTMLDivElement | null) => {
+      if (!node) {
+        setCtx(null);
+        return;
+      }
+      // Online: the session already holds the synced replica engine. Offline: a
+      // saved blob carries its own seed + type + mode + difficulty (engine
+      // prefers them); a fresh world boots from the world's stored values. The
+      // blob was preloaded by the shell — IndexedDB reads are async, so they
+      // can't happen here in the commit-phase callback.
+      setCtx({
+        engine:
+          mount.online?.engine ??
+          new GameEngine({
+            save: mount.initialSave,
+            seed: mount.world.seed,
+            worldType: mount.world.worldType,
+            gameMode: mount.world.gameMode,
+            difficulty: mount.world.difficulty,
+            hardcore: mount.world.hardcore
+          }),
+        node
+      });
+    },
+    [mount]
+  );
 
   // The minimap container mounts independently of the canvas; the rAF loop
   // below picks it up lazily once both exist.
@@ -310,69 +273,6 @@ export function useMinecraftGame(opts: UseMinecraftGameOptions) {
   const getServerSnapshot = useCallback(() => PRE_MOUNT_SNAPSHOT, []);
   const snapshot = useSyncExternalStore(subscribe, getSnapshot, getServerSnapshot);
 
-  // Tracks each timer so unmount can cancel it; the timer also self-removes when
-  // it fires so the set never grows unbounded.
-  const scheduleTimeout = useCallback((fn: () => void, ms: number) => {
-    const id = window.setTimeout(() => {
-      pendingTimeoutsRef.current.delete(id);
-      fn();
-    }, ms);
-    pendingTimeoutsRef.current.add(id);
-  }, []);
-
-  useEffect(
-    () => () => {
-      for (const id of pendingTimeoutsRef.current) window.clearTimeout(id);
-      pendingTimeoutsRef.current.clear();
-    },
-    []
-  );
-
-  const flashMessage = useCallback((text: string, durationMs = 1200) => {
-    setSaveMessage(text);
-    // Replace any pending clear: toasts often arrive in the same burst (an unlock
-    // alongside a pickedUp/autosave toast), and an older short timer must not wipe
-    // a newer message — nor this timer clear the message that follows it.
-    if (messageClearRef.current !== null) {
-      window.clearTimeout(messageClearRef.current);
-      pendingTimeoutsRef.current.delete(messageClearRef.current);
-    }
-    const id = window.setTimeout(() => {
-      pendingTimeoutsRef.current.delete(id);
-      messageClearRef.current = null;
-      setSaveMessage("");
-    }, durationMs);
-    pendingTimeoutsRef.current.add(id);
-    messageClearRef.current = id;
-  }, []);
-
-  // Mirror a cloud-linked SP save up after a local write. `notify` toasts once
-  // on a losing write, so the player knows another device took over — we then
-  // stop pushing to avoid a last-writer-wins clobber; the next open pulls their
-  // save. Uploads go through a latest-wins queue (one in flight) so the six call
-  // sites can't race each other into a self-inflicted 409.
-  const syncCloudSave = useCallback(
-    (engine: GameApi, notify: boolean) => {
-      const cloudId = cloudIdRef.current;
-      if (!cloudId || onlineRef.current || cloudConflictRef.current) return;
-      // Scope the cursor to this local save (worldIdRef, the IndexedDB key), not
-      // the cloud id — two local copies of one cloud world sync independently.
-      const localScope = worldIdRef.current;
-      pushQueueRef.current ??= createCloudPushQueue({
-        push: (save) => pushSave(cloudId, localScope, save),
-        onConflict: (shouldNotify) => {
-          cloudConflictRef.current = true;
-          if (shouldNotify) flashMessage("This world changed on another device — your changes here won't sync. Reopen to catch up.");
-        },
-        stopped: () => cloudConflictRef.current
-      });
-      // Serialize synchronously: the engine keeps mutating, and the unload flush
-      // needs the state as of ITS call, not whenever the push gets to run.
-      pushQueueRef.current.enqueue(engine.serialize(), notify);
-    },
-    [flashMessage]
-  );
-
   useEffect(() => {
     if (!ctx) return;
     const { engine: gameEngine, node } = ctx;
@@ -385,7 +285,7 @@ export function useMinecraftGame(opts: UseMinecraftGameOptions) {
       // would count as a cascading synchronous setState.
       queueMicrotask(() => {
         setRendererError(created.error);
-        onFirstFrameRef.current();
+        mount.onFirstFrame();
       });
       return;
     }
@@ -393,8 +293,7 @@ export function useMinecraftGame(opts: UseMinecraftGameOptions) {
     rendererRef.current = renderer;
     // Before the first rAF, so no frame can ever show the default palette.
     renderer.setPlayerSkin(getSkinPreset(skinIdRef.current).palette);
-    const onlineForNames = onlineRef.current;
-    if (onlineForNames) renderer.remotePlayerInfo = (id) => ({ name: onlineForNames.playerName(id), skinId: null });
+    if (online) renderer.remotePlayerInfo = (id) => ({ name: online.playerName(id), skinId: null });
 
     const audio = createAudioDirector();
     audio.setSettings(audioSettingsRef.current);
@@ -441,20 +340,7 @@ export function useMinecraftGame(opts: UseMinecraftGameOptions) {
     document.addEventListener("keydown", unlockAudio);
     document.addEventListener("pointerdown", unlockAudio);
 
-    // The world id is fixed for the mount's life (the shell keys this hook by
-    // world id), so capture it once — also keeps it out of the cleanup's ref read.
-    // Online worlds never persist locally: the SERVER persists them.
-    const online = onlineRef.current;
-    const worldId = worldIdRef.current;
-    const autoSave = () => {
-      // The skip flag also gates the interval and unload flushes: while a
-      // Load/Reset (or hardcore delete) awaits its remount, a save firing in
-      // that window would resurrect the blob being re-read or discarded.
-      if (online || skipUnmountSaveRef.current) return;
-      persistGame(gameEngine, worldId, flashMessage);
-      syncCloudSave(gameEngine, true);
-    };
-    const autoSaveId = window.setInterval(autoSave, AUTOSAVE_INTERVAL_MS);
+    const autoSaveId = window.setInterval(() => persistence.save(gameEngine), AUTOSAVE_INTERVAL_MS);
     // The unload flush rides beforeunload + visibilitychange(hidden) +
     // pagehide. flushWrite starts the put synchronously on the warm connection
     // and commits it explicitly (a same-tab reload's boot read then queues
@@ -465,11 +351,7 @@ export function useMinecraftGame(opts: UseMinecraftGameOptions) {
     // eligibility in Firefox/Safari — save durability wins. The other two
     // cover mobile app-switch/close, where beforeunload never fired reliably.
     // Silent: a tab switch shouldn't toast "Saved".
-    const flushSave = () => {
-      if (online || skipUnmountSaveRef.current) return;
-      worldSaves.flushWrite(worldId, gameEngine.serialize());
-      syncCloudSave(gameEngine, true);
-    };
+    const flushSave = () => persistence.flush(gameEngine);
     const onVisibilityChange = () => {
       if (document.visibilityState === "hidden") flushSave();
     };
@@ -505,30 +387,11 @@ export function useMinecraftGame(opts: UseMinecraftGameOptions) {
         if (feedback.swing) renderer.triggerSwing();
         // Hardcore permadeath is permanent — persist it now so closing the tab right
         // after death still reloads the dead world spectating (not a fresh run).
-        if (event.type === "gameOver" && !online) {
-          persistGame(gameEngine, worldId, () => {});
-          syncCloudSave(gameEngine, false);
-        }
-        // Portal travel = swap-on-travel: write the travel save (the local player
-        // flipped into the target dimension with a one-shot arrival anchor), then
-        // remount so the engine reboots there. The skip flag MUST be armed before
-        // the write — it gates the autosave interval and the unload flush, either
-        // of which would otherwise overwrite the travel save with pre-travel state.
-        // Cloud sync is deliberately skipped here; the next autosave pushes both
-        // dimension sections together.
-        if (event.type === "dimensionTravel" && !online) {
-          skipUnmountSaveRef.current = true;
-          const data = gameEngine.serializeForTravel(event.target, event.anchor);
-          void worldSaves.write(worldId, data).then(
-            () => scheduleTimeout(() => onReloadWorldRef.current(), 60),
-            () => {
-              // The travel save failed: stay put rather than strand the player.
-              skipUnmountSaveRef.current = false;
-              flashMessage("Travel failed — save error");
-            }
-          );
-        }
-        if (feedback.toast !== undefined) flashMessage(feedback.toast, feedback.toastMs);
+        if (event.type === "gameOver") persistence.saveQuietly(gameEngine);
+        // Swap-on-travel: the save flips the player into the other dimension, and the
+        // remount reboots the engine there. Online the session swaps engines instead.
+        if (event.type === "dimensionTravel") persistence.travel(gameEngine, event.target, event.anchor);
+        if (feedback.toast !== undefined) toaster.show(feedback.toast, feedback.toastMs);
         renderer.handleEvent(event, gameEngine.state);
         audio.handleEvent(event);
       }
@@ -541,15 +404,15 @@ export function useMinecraftGame(opts: UseMinecraftGameOptions) {
       renderer.render();
       if (firstFrame) {
         firstFrame = false;
-        onFirstFrameRef.current();
+        mount.onFirstFrame();
       }
     };
     /**
      * An error ends the loop: repeating it 60 times a second helps nobody. If it
      * came from drawing or sound, the world itself is fine and the teardown below
      * saves it as usual. If it came from the simulation, the world may be half-way
-     * through a change, so the last save must stand — the skip flag holds back
-     * every write that follows (teardown, autosave, page close).
+     * through a change, so the last save must stand: hold back every write that
+     * follows (teardown, autosave, page close).
      */
     const stop = (error: unknown) => {
       console.error("the game loop stopped:", error);
@@ -559,9 +422,9 @@ export function useMinecraftGame(opts: UseMinecraftGameOptions) {
       } catch {
         intact = false;
       }
-      if (!intact) skipUnmountSaveRef.current = true;
+      if (!intact) persistence.hold();
       setCrash({ rewinds: !intact });
-      onFirstFrameRef.current();
+      mount.onFirstFrame();
     };
     const clock = () => {
       try {
@@ -579,14 +442,10 @@ export function useMinecraftGame(opts: UseMinecraftGameOptions) {
       // page-lifecycle event — most importantly dev Fast Refresh, which remounts
       // the component (losing everything since the last 15s autosave) without a
       // page reload. The write is enqueued, and the remount's gate read is
-      // ordered after it by the save store. Silent (no "Saved" toast) and
-      // skipped for Load/Reset, which intentionally re-read or discard the
-      // on-disk save.
-      if (skipUnmountSaveRef.current) skipUnmountSaveRef.current = false;
-      else if (!online) {
-        persistGame(gameEngine, worldId, () => {});
-        syncCloudSave(gameEngine, false); // flush to cloud on leave/unmount (covers Save & Quit)
-      }
+      // ordered after it by the save store. Load, Reset and travel hold it back:
+      // they have already settled what is on disk.
+      persistence.close(gameEngine);
+      toaster.dispose();
       // The session is NOT disposed here: GameShell owns it (it created it),
       // because online dimension travel remounts this hook around the SAME
       // live socket — disposing on unmount would kill the connection mid-swap.
@@ -616,7 +475,7 @@ export function useMinecraftGame(opts: UseMinecraftGameOptions) {
       setTouchControls(null);
       renderer.dispose();
     };
-  }, [ctx, flashMessage, scheduleTimeout, syncCloudSave]);
+  }, [ctx, mount, online, persistence, toaster]);
 
   // Re-entering play goes through the controller's engage() — pointer lock on
   // desktop (which can legitimately reject, e.g. Chrome's cooldown right after
@@ -632,7 +491,6 @@ export function useMinecraftGame(opts: UseMinecraftGameOptions) {
     rendererError,
     crash,
     graphicsLost,
-    online: opts.online ?? null,
     gameMode: snapshot.gameMode,
     difficulty: snapshot.difficulty,
     hardcore: snapshot.hardcore,
@@ -694,7 +552,7 @@ export function useMinecraftGame(opts: UseMinecraftGameOptions) {
     xpProgress: snapshot.xpProgress,
     debugOpen: snapshot.debugOpen,
     debug: snapshot.debug,
-    saveMessage,
+    saveMessage: toast,
     audioSettings,
     updateAudioSettings,
     skinId,
@@ -722,63 +580,12 @@ export function useMinecraftGame(opts: UseMinecraftGameOptions) {
     respawnNow: () => engine?.dispatch({ type: "respawn" }),
     dismissVictory: () => engine?.dispatch({ type: "dismissVictory" }),
     saveNow: () => {
-      if (onlineRef.current) flashMessage("The server saves online worlds");
-      else if (engine) {
-        persistGame(engine, worldIdRef.current, flashMessage);
-        syncCloudSave(engine, true);
-      }
+      if (online) toaster.show("The server saves online worlds");
+      else if (engine) persistence.save(engine);
     },
-    loadNow: () => {
-      void worldSaves.read(worldIdRef.current).then(
-        (save) => {
-          if (!save) {
-            flashMessage("No save found", 1400);
-            return;
-          }
-          flashMessage("Loaded");
-          // Remount this world (no page reload) so the engine re-reads the saved blob.
-          // Suppress the unmount save so it can't overwrite the blob we're reloading.
-          skipUnmountSaveRef.current = true;
-          scheduleTimeout(() => opts.onReloadWorld(), 120);
-        },
-        () => flashMessage("Couldn't read the save", 1400) // keep playing: the session in memory is intact
-      );
-    },
-    resetNow: () => {
-      setSaveMessage("Resetting...");
-      // Arm the skip flag BEFORE the async delete, not in its callback — it gates
-      // the autosave interval and the unload flush, either of which firing during
-      // the delete would rewrite the very blob we're removing (resurrecting the
-      // save). Same ordering, and same reason, as the dimension-travel write
-      // above. Disarm if the delete fails, so a later unmount still saves.
-      skipUnmountSaveRef.current = true;
-      void worldSaves.remove(worldIdRef.current).then(
-        () => {
-          // Remount with no blob: the fresh engine regenerates from the stored seed.
-          scheduleTimeout(() => opts.onReloadWorld(), 500);
-        },
-        () => {
-          skipUnmountSaveRef.current = false;
-          flashMessage("Reset failed");
-        }
-      );
-    },
-    quitToWorlds: () => {
-      // The autosave interval is cleared on unmount and no unload event fires
-      // on an in-app navigation, so persist before leaving. The write is only
-      // enqueued, but an immediate re-open reads through the store's queue.
-      // Online: the unmount cleanup disposes the session; the server persists.
-      if (engine && !onlineRef.current) persistGame(engine, worldIdRef.current, flashMessage);
-      opts.onQuitToWorlds();
-    },
-    /**
-     * Arms the same skip flag Load/Reset use, for unmounts that must not
-     * persist — the hardcore-delete path, where the teardown save would
-     * recreate the blob the shell just removed. (The gameOver force-save
-     * already persisted the dead world; only spectator drift is dropped.)
-     */
-    suppressUnmountSave: () => {
-      skipUnmountSaveRef.current = true;
-    }
+    loadNow: persistence.load,
+    resetNow: persistence.reset,
+    /** For leaving a world that is being deleted: the teardown save would bring it back. */
+    suppressUnmountSave: persistence.hold
   };
 }

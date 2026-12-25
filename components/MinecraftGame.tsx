@@ -116,7 +116,6 @@ export default function MinecraftGame({ world, profile, initialSave, online, onQ
     saveNow,
     loadNow,
     resetNow,
-    quitToWorlds,
     suppressUnmountSave,
     touchControls,
     engageControls,
@@ -128,7 +127,7 @@ export default function MinecraftGame({ world, profile, initialSave, online, onQ
     touchMode,
     updateTouchSettings,
     unstuckNow
-  } = useMinecraftGame({ world, profile, initialSave, online, onQuitToWorlds, onReloadWorld, onFirstFrame });
+  } = useMinecraftGame({ world, profile, initialSave, online, onReloadWorld, onFirstFrame });
 
   useEffect(() => {
     installUiTiles();
@@ -160,7 +159,7 @@ export default function MinecraftGame({ world, profile, initialSave, online, onQ
           <h2>Could not start the 3D renderer</h2>
           <p>WebGL appears to be unavailable in this browser ({rendererError}).</p>
           <p>Try enabling hardware acceleration or switching browsers, then reload.</p>
-          <button type="button" className="mc-button" onClick={quitToWorlds}>
+          <button type="button" className="mc-button" onClick={onQuitToWorlds}>
             Back to worlds
           </button>
         </div>
@@ -170,7 +169,7 @@ export default function MinecraftGame({ world, profile, initialSave, online, onQ
 
   // Unmounts the canvas, and with it the input, the autosave and the renderer:
   // nothing may keep acting on a game that has stopped.
-  if (crash) return <GameCrashed rewinds={crash.rewinds} onReload={online ? undefined : onReloadWorld} onQuitToWorlds={quitToWorlds} />;
+  if (crash) return <GameCrashed rewinds={crash.rewinds} onReload={online ? undefined : onReloadWorld} onQuitToWorlds={onQuitToWorlds} />;
 
   const showClickHint = !locked && !paused && !inventoryOpen && !advancementsOpen && respawnSeconds === 0;
   const showTouchControls =
@@ -217,7 +216,7 @@ export default function MinecraftGame({ world, profile, initialSave, online, onQ
       <ActiveEffects effects={activeEffects} />
 
       {online && <ChatPanel session={online} locked={locked} />}
-      {online && <ConnectionStatus session={online} onLeave={quitToWorlds} />}
+      {online && <ConnectionStatus session={online} onLeave={onQuitToWorlds} />}
       {online && <RosterPanel session={online} />}
       {graphicsLost ? (
         <div className="graphics-notice" role="status">
@@ -311,7 +310,7 @@ export default function MinecraftGame({ world, profile, initialSave, online, onQ
           onSave={saveNow}
           onLoad={loadNow}
           onReset={resetNow}
-          onQuitToWorlds={quitToWorlds}
+          onQuitToWorlds={onQuitToWorlds}
         />
       ) : null}
 
@@ -321,7 +320,7 @@ export default function MinecraftGame({ world, profile, initialSave, online, onQ
 
       <GameOverScreen
         show={gameOver}
-        onQuitToWorlds={quitToWorlds}
+        onQuitToWorlds={onQuitToWorlds}
         onDeleteWorld={() => {
           // The shell deletes the world; the teardown save must not recreate it.
           suppressUnmountSave();
