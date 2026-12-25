@@ -1,0 +1,26 @@
+{
+  "cli_version": "0.7.5",
+  "checkpoint_id": "c74d10dc3f6e",
+  "strategy": "manual-commit",
+  "branch": "refactor/engine-split",
+  "checkpoints_count": 0,
+  "files_touched": [
+    "docs/testing.md",
+    "lib/game/engine/goldenSession.test.ts"
+  ],
+  "sessions": [
+    {
+      "metadata": "/c7/4d10dc3f6e/0/metadata.json",
+      "transcript": "/c7/4d10dc3f6e/0/full.jsonl",
+      "content_hash": "/c7/4d10dc3f6e/0/content_hash.txt",
+      "prompt": "/c7/4d10dc3f6e/0/prompt.txt"
+    }
+  ],
+  "token_usage": {
+    "input_tokens": 116,
+    "cache_creation_tokens": 243949,
+    "cache_read_tokens": 12316823,
+    "output_tokens": 75806,
+    "api_call_count": 51
+  }
+}
