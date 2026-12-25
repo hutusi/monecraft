@@ -1,22 +1,11 @@
 import { GameEngine, type DispatchOptions } from "@/lib/game/engine/GameEngine";
-import { MAX_OXYGEN } from "@/lib/game/config";
 import type { Command } from "@/lib/game/engine/commands";
 import { isGameMode } from "@/lib/game/gameModes";
 import { createMobPoseHistory, MELEE_REWIND_MAX_TICKS } from "./mobHistory";
 import { createFixedTicker, TICK_SECONDS, type FixedTicker } from "@/lib/game/engine/tickDriver";
-import {
-  restorePlayerDimension,
-  serializeEffects,
-  serializeEquippedArmor,
-  inventorySlotsSnapshot,
-  serializeMobs,
-  serializeContainers,
-  serializeLootedChests,
-  serializeStats
-} from "@/lib/game/save";
+import { restorePlayerDimension, inventorySlotsSnapshot, serializeMobs, serializeContainers, serializeLootedChests } from "@/lib/game/save";
 import type { DimensionId, DimensionSection, SavedPlayer, SaveData } from "@/lib/game/types";
 import { eventsFor } from "@/lib/game/engine/eventScope";
-import { hasWorldPanel } from "@/lib/game/engine/players";
 import type { PlayerState } from "@/lib/game/engine/state";
 import { encodeServerMessage, gzipWorldSync, qAng, qPos } from "@/lib/net/codec";
 import {
@@ -28,16 +17,15 @@ import {
   ROOM_CAPACITY,
   type ClientMessage,
   type MobPose,
-  type OpenPanel,
   type PlayerPose,
   type ProjectilePose,
   type RosterEntry,
-  type SelfDelta,
   type ServerMessage,
   type TickMessage,
   type VehiclePose,
   type WorldSync
 } from "@/lib/net/protocol";
+import { buildSelfDelta, type SentSelf } from "@/lib/net/selfDelta";
 import type { TicketClaims } from "@/lib/net/tickets";
 import type { Persistence, WorldRecord } from "./persistence";
 
@@ -102,35 +90,11 @@ type ClientConn = {
   budget: { cmd: number; chat: number; attack: number; resync: number };
   /** Sustained-backpressure strikes toward a slow-client kick. */
   slowStrikes: number;
-  /** Shadow of the last self-delta sent (reference/primitive compares). */
-  shadow: {
-    inventory: unknown;
-    equippedArmor: unknown;
-    selectedSlot: number;
-    hearts: number;
-    hunger: number;
-    oxygen: number;
-    xp: number;
-    isDead: boolean;
-    respawnSeconds: number;
-    gameMode: string;
-    sleeping: boolean;
-    effectsKey: string;
-    mountedVehicleId: number | null;
-    advancementsSize: number;
-    statsSig: string;
-    /** The panel as last sent. Null: no telling what their screen shows, so the next tick says. */
-    panelKey: string | null;
-  } | null;
+  /** What their last self-deltas said, so the next one carries only what changed. */
+  sentSelf: SentSelf;
   /** The open chest's slots as last sent (replaced on every move, so a reference compare finds a change). Null: no chest open. */
   containerShadow: unknown;
 };
-
-/** What this player has open in the world, or null. */
-function openPanelOf(player: PlayerState): OpenPanel | null {
-  if (!hasWorldPanel(player)) return null;
-  return { station: player.craftingStation, profession: player.activeVillagerProfession, container: player.openContainerIndex };
-}
 
 /** Knobs only tests turn. */
 export type RoomOptions = {
@@ -139,13 +103,6 @@ export type RoomOptions = {
   /** A smaller footprint than the real 512x512, which takes most of a second to generate. */
   worldSize?: { x: number; y: number; z: number };
 };
-
-/**
- * Stats the client accrues on its own (recordTick runs on the replica), so they
- * never travel in the SelfDelta — only the event-driven counters the replica
- * can't derive (kills, blocks mined, crafts) sync.
- */
-const CLIENT_LOCAL_STATS = new Set(["play_time", "distance_walked"]);
 
 const PERSIST_INTERVAL_TICKS = 20 * 60; // 60s
 const KEYFRAME_INTERVAL_TICKS = 20 * 5; // 5s
@@ -411,7 +368,7 @@ export class Room {
     this.bytesOut += bytes.length;
     conn.sink.send(bytes);
     conn.missedFrame = false;
-    conn.shadow = null; // full SelfDelta with the next tick
+    conn.sentSelf.clear(); // full SelfDelta with the next tick
     conn.containerShadow = null; // and the open chest with it
   }
 
@@ -540,7 +497,7 @@ export class Room {
       lastPoseTick: this.tickCount,
       budget: { cmd: 0, chat: 0, attack: 0, resync: 0 },
       slowStrikes: 0,
-      shadow: null,
+      sentSelf: new Map(),
       containerShadow: null
     };
     this.clients.set(claims.sub, conn);
@@ -694,7 +651,7 @@ export class Room {
         // way may open it there again, and they may reopen it before our next one.
         // Whichever it was, the next tick states what is open, so both sides agree.
         if (message.cmd.type === "closePanels") {
-          if (conn.shadow) conn.shadow.panelKey = null;
+          conn.sentSelf.delete("panel");
           conn.containerShadow = null;
         }
         return;
@@ -934,6 +891,8 @@ export class Room {
       if (conn.missedFrame && !shed) this.resync(conn);
       const data = perShard.get(conn.dimension)!; // no one changes shards between the step and here
       this.sendOpenContainer(conn); // ahead of the tick that opens the panel, which then never shows an empty chest
+      const player = this.shardOf(conn).engine.state.players.get(conn.playerId);
+      const self = player ? buildSelfDelta(player, conn.sentSelf) : null;
       const message: TickMessage = {
         t: "tick",
         n: this.tickCount,
@@ -944,7 +903,7 @@ export class Room {
         ...(!shed && data.vehiclePoses.length > 0 ? { vp: data.vehiclePoses } : {}),
         ...(!shed && data.includeProjectiles ? { prj: data.projectilePoses } : {}),
         ...(day !== undefined ? { day } : {}),
-        ...(this.buildSelfDelta(conn) ?? {})
+        ...(self ? { self } : {})
       };
       const encoded = encodeServerMessage(message);
       this.bytesOut += encoded.length;
@@ -1128,68 +1087,6 @@ export class Room {
       conn.sink.send(encoded);
     }
     conn.containerShadow = slots;
-  }
-
-  private buildSelfDelta(conn: ClientConn): { self: SelfDelta } | null {
-    const player = this.shardOf(conn).engine.state.players.get(conn.playerId);
-    if (!player) return null;
-    const effectsKey = JSON.stringify(serializeEffects(player.effects));
-    const respawnSeconds = Math.ceil(player.respawnTimer);
-    const eventStats = serializeStats(player.stats).filter((s) => !CLIENT_LOCAL_STATS.has(s.id));
-    const statsSig = JSON.stringify(eventStats);
-    const previous = conn.shadow;
-    const delta: SelfDelta = {};
-    if (!previous || previous.inventory !== player.inventory) delta.inventorySlots = inventorySlotsSnapshot(player.inventory);
-    if (!previous || previous.equippedArmor !== player.equippedArmor) delta.equippedArmor = serializeEquippedArmor(player.equippedArmor);
-    if (!previous || previous.selectedSlot !== player.selectedSlot) delta.selectedSlot = player.selectedSlot;
-    if (!previous || previous.hearts !== player.hearts) delta.hearts = player.hearts;
-    if (!previous || previous.hunger !== player.hunger) delta.hunger = player.hunger;
-    // Breath drains a little every tick. Send it in steps the bar can show, but
-    // always send empty and full: the bar hides only at exactly full.
-    const breathEnds = player.oxygen === 0 || player.oxygen === MAX_OXYGEN;
-    if (!previous || Math.abs(previous.oxygen - player.oxygen) > 0.24 || (breathEnds && previous.oxygen !== player.oxygen)) delta.oxygen = player.oxygen;
-    if (!previous || previous.xp !== player.xp) delta.xp = player.xp;
-    if (!previous || previous.isDead !== player.isDead) delta.isDead = player.isDead;
-    if (!previous || previous.respawnSeconds !== respawnSeconds) delta.respawnSeconds = respawnSeconds;
-    if (!previous || previous.gameMode !== player.gameMode) delta.gameMode = player.gameMode;
-    if (!previous || previous.sleeping !== player.sleeping) delta.sleeping = player.sleeping;
-    if (!previous || previous.effectsKey !== effectsKey) delta.effects = serializeEffects(player.effects);
-    // Advancements grow-only (send the full set on change); event-driven stats sync on change.
-    if (!previous || previous.advancementsSize !== player.advancements.size) delta.advancements = [...player.advancements];
-    if (!previous || previous.statsSig !== statsSig) delta.stats = eventStats;
-    const panel = openPanelOf(player);
-    const panelKey = JSON.stringify(panel);
-    if (!previous || previous.panelKey !== panelKey) delta.panel = panel;
-    // Mounted: the server owns the rider's position. Announce the mount/dismount
-    // transition (mountedVehicleId), and carry the authoritative position while
-    // mounted (and on the dismount tick) so the client snaps rather than predicts.
-    const mounted = player.mountedVehicleId !== null;
-    const mountChanged = !previous || previous.mountedVehicleId !== player.mountedVehicleId;
-    if (mountChanged) delta.mountedVehicleId = player.mountedVehicleId;
-    if (mounted || mountChanged) {
-      delta.x = qPos(player.position.x);
-      delta.y = qPos(player.position.y);
-      delta.z = qPos(player.position.z);
-    }
-    conn.shadow = {
-      inventory: player.inventory,
-      equippedArmor: player.equippedArmor,
-      selectedSlot: player.selectedSlot,
-      hearts: player.hearts,
-      hunger: player.hunger,
-      oxygen: delta.oxygen ?? previous?.oxygen ?? player.oxygen, // as last sent, or a slow drain never adds up to a step
-      xp: player.xp,
-      isDead: player.isDead,
-      respawnSeconds,
-      gameMode: player.gameMode,
-      sleeping: player.sleeping,
-      effectsKey,
-      mountedVehicleId: player.mountedVehicleId,
-      advancementsSize: player.advancements.size,
-      statsSig,
-      panelKey
-    };
-    return Object.keys(delta).length > 0 ? { self: delta } : null;
   }
 
   private broadcast(message: ServerMessage, except?: string): void {

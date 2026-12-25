@@ -146,7 +146,7 @@ describe("chests online", () => {
     await standBefore(alice, BlockId.Chest);
     await rightClick(alice);
     // A full delta, as after a stalled connection, says the chest is open and is still on its way…
-    (online.room as unknown as { clients: Map<string, { shadow: unknown }> }).clients.get("alice")!.shadow = null;
+    (online.room as unknown as { clients: Map<string, { sentSelf: Map<string, unknown> }> }).clients.get("alice")!.sentSelf.clear();
     tickRoom(online.room);
     press(alice); // …when she closes it.
     await online.exchange(2);

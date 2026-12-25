@@ -10,17 +10,18 @@ import {
   type PlayerId,
   type PlayerState
 } from "@/lib/game/engine/state";
-import { closePanels, hasWorldPanel } from "@/lib/game/engine/players";
+import { hasWorldPanel } from "@/lib/game/engine/players";
 import { TICK_SECONDS } from "@/lib/game/engine/tickDriver";
 import { adjustSlotCount } from "@/lib/game/inventory";
 import { BlockId } from "@/lib/world";
-import { readContainers, restoreEffects, restoreEquippedArmor, restoreInventorySlots, restoreSelectedSlot } from "@/lib/game/save";
+import { readContainers } from "@/lib/game/save";
 import { FACTION_BY_KIND, MOB_TEMPLATES, mobHalfHeight } from "@/lib/game/mobs";
 import type { DimensionId, MobKind, VehicleKind } from "@/lib/game/types";
 import { createClockSync } from "./clock";
 import { createPredictionLedger, type PredictionRefund } from "./prediction";
 import { decodeServerFrame, encodeClientMessage, gunzipWorldSync, qAng, qPos } from "./codec";
 import { createDelayController, createPoseBuffer, type PoseBuffer } from "./interpolation";
+import { applySelfDelta } from "./selfDelta";
 import {
   CLOSE_BAD_TICKET,
   CLOSE_KICKED,
@@ -32,7 +33,6 @@ import {
   RECONNECT_DELAYS_MS,
   type MobPose,
   type ProjectilePose,
-  type SelfDelta,
   type VehiclePose,
   type WelcomeMessage,
   type WorldSync
@@ -586,50 +586,6 @@ export async function connectNetworkSession(
     return mob;
   }
 
-  const applySelfDelta = (delta: SelfDelta) => {
-    const shim = { id: self.id, ...delta };
-    if (delta.inventorySlots) self.inventory = restoreInventorySlots(shim) ?? self.inventory;
-    if (delta.equippedArmor) self.equippedArmor = restoreEquippedArmor(shim) ?? self.equippedArmor;
-    if (delta.selectedSlot !== undefined) self.selectedSlot = restoreSelectedSlot(shim) ?? self.selectedSlot;
-    if (delta.hearts !== undefined) self.hearts = delta.hearts;
-    if (delta.hunger !== undefined) self.hunger = delta.hunger;
-    if (delta.oxygen !== undefined) self.oxygen = delta.oxygen;
-    if (delta.xp !== undefined) self.xp = delta.xp;
-    if (delta.isDead !== undefined) {
-      if (delta.isDead && !self.isDead) closePanels(self); // as the server did; it doesn't know about their own inventory screen
-      self.isDead = delta.isDead;
-    }
-    if (delta.panel) {
-      self.inventoryOpen = true;
-      self.advancementsOpen = false;
-      self.craftingStation = delta.panel.station;
-      self.activeVillagerProfession = delta.panel.profession;
-      self.openContainerIndex = delta.panel.container;
-    } else if (delta.panel === null && hasWorldPanel(self)) {
-      closePanels(self); // only what the server opened: their own inventory stays up
-    }
-    if (delta.respawnSeconds !== undefined) self.respawnTimer = delta.respawnSeconds;
-    if (delta.gameMode !== undefined) self.gameMode = delta.gameMode as never;
-    if (delta.sleeping !== undefined) self.sleeping = delta.sleeping;
-    if (delta.effects) {
-      self.effects.clear();
-      for (const { id, remaining } of restoreEffects(shim)) self.effects.set(id, remaining);
-    }
-    // Progression is server-owned: adopt our advancement set (grow-only) and the
-    // event-driven stat counters. play_time/distance_walked aren't sent — the
-    // replica's recordTick accrues those locally — so a plain set() preserves them.
-    if (delta.advancements) self.advancements = new Set(delta.advancements);
-    if (delta.stats) for (const { id, value } of delta.stats) self.stats.set(id, value);
-    // Mounted: the server owns our position. Adopt the mount state and snap to
-    // the authoritative position (the replica step skips its own motion while
-    // mountedVehicleId is set, so the boat — not prediction — drives the camera).
-    if (delta.mountedVehicleId !== undefined) self.mountedVehicleId = delta.mountedVehicleId;
-    if (delta.x !== undefined && delta.y !== undefined && delta.z !== undefined) {
-      self.position.set(delta.x, delta.y, delta.z);
-      self.velocity.set(0, 0, 0);
-    }
-  };
-
   const cellOf = (idx: number) => {
     const layer = state.world.sizeX * state.world.sizeZ;
     const y = Math.floor(idx / layer);
@@ -747,7 +703,7 @@ export async function connectNetworkSession(
         serverTickTimeMs = message.n * TICK_SECONDS * 1000;
         if (message.blocks) applyBlocks(message.blocks);
         if (message.day !== undefined) state.dayClock = message.day;
-        if (message.self) applySelfDelta(message.self);
+        if (message.self) applySelfDelta(self, message.self);
         for (const pose of message.pp) {
           // Tick poses are dimension-scoped by the server: anyone in `pp` is in OUR space.
           upsertRemotePlayer(pose.id, names.get(pose.id) ?? "player", state.dimension);
