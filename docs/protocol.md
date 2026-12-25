@@ -40,9 +40,10 @@ worldgen v11 — see [testing.md](testing.md)) and applies `worldSync.changes`;
 the join payload is KBs, not the 37 MB voxel field. The diff is complete, so it
 **replaces** the replica's: on a reconnect or `resync`, a changed cell it doesn't
 mention goes back to the generated block, which is how a block removed meanwhile
-disappears. This depends on order: the server must send a snapshot before any
-`tick` with later edits, so nothing between composing and sending it may yield to
-the event loop.
+disappears. This depends on order: every edit must be in the snapshot or in a
+`tick` sent after it, so the server composes, packs and sends one in a single
+synchronous step. (After a stall it runs several ticks back to back; one that got
+in between would be in neither.)
 
 ## Steady state
 
@@ -112,9 +113,9 @@ Where each player is rides the roster (`RosterEntry.dim`), the recipient's
 own dimension rides `welcome.dimension`, and every `worldSync` is stamped
 with the dimension it describes (a stale resync racing a travel swap is
 ignored). **Travel** is server-initiated: portal dwell runs in the server
-engine, and on travel the server moves the player between its dimension
-engines, then sends the traveler `dim { dimension, tick, dayClock }` followed
-immediately by a fresh gzipped `worldSync` for the target — the client
+engine, and once that tick's frames are out the server moves the player between
+its dimension engines, then sends the traveler `dim { dimension, tick, dayClock }`
+followed immediately by a fresh gzipped `worldSync` for the target — the client
 rebuilds its replica engine and renderer in place, **without dropping the
 socket** (the online analog of single-player's save-and-remount). Everyone
 else gets `playerDim { id, dimension }` (roster tag, toast, and replica

@@ -119,7 +119,7 @@ describe("world-sync codec", () => {
       projectiles: [{ id: 2, x: 7, y: 8, z: 9, vx: 1, vy: -1, vz: 0 }],
       players: [{ id: "p1", name: "P", skinId: null, dim: "overworld" as const, x: 0, y: 64, z: 0, yaw: 0 }]
     };
-    const bytes = await gzipWorldSync(sync);
+    const bytes = gzipWorldSync(sync);
     expect(bytes.byteLength).toBeLessThan(JSON.stringify(sync).length / 2);
     expect(await gunzipWorldSync(bytes)).toEqual(sync);
   });

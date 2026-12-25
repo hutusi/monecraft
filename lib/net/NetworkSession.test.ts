@@ -114,7 +114,7 @@ function socketFactory(welcome: WelcomeMessage = WELCOME) {
 }
 
 async function pushWorldSync(socket: FakeSocket, sync: WorldSync): Promise<void> {
-  const gz = await gzipWorldSync(sync);
+  const gz = gzipWorldSync(sync);
   socket.emit(gz.buffer.slice(gz.byteOffset, gz.byteOffset + gz.byteLength));
   await Promise.resolve(); // let the async gunzip settle
   await Promise.resolve();
@@ -170,7 +170,7 @@ describe("connectNetworkSession", () => {
     // Emit both back-to-back, NO awaits between: the worldSync's gunzip is still
     // pending when the tick arrives. The tick is the later frame, so its block
     // must be the one that survives.
-    const gz = await gzipWorldSync(worldSync(WELCOME.players, { changes: [[idx, BlockId.Stone]] }));
+    const gz = gzipWorldSync(worldSync(WELCOME.players, { changes: [[idx, BlockId.Stone]] }));
     instances[0].emit(gz.buffer.slice(gz.byteOffset, gz.byteOffset + gz.byteLength));
     instances[0].emit(JSON.stringify({ t: "tick", n: 102, ev: [], pp: [], mp: [], blocks: [[idx, BlockId.Dirt]] }));
 
@@ -568,7 +568,7 @@ describe("connectNetworkSession", () => {
 
     // Emit a binary worldSync WITHOUT awaiting — its gunzip is now in flight —
     // then drop the socket, which bumps the generation and starts a reconnect.
-    const gz = await gzipWorldSync(worldSync(WELCOME.players, { changes: [[idx, newBlock]] }));
+    const gz = gzipWorldSync(worldSync(WELCOME.players, { changes: [[idx, newBlock]] }));
     instances[0].emit(gz.buffer.slice(gz.byteOffset, gz.byteOffset + gz.byteLength));
     instances[0].emitClose(1006, "drop"); // generation++ → the in-flight frame is now stale
 

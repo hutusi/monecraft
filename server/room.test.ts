@@ -50,6 +50,16 @@ function claimsFor(id: string, wid: string, role: "owner" | "member" = "member")
   return { sub: id, wid, name: id.toUpperCase(), skinId: null, role, pv: PROTOCOL_VERSION, iat: 0, exp: 9999999999 };
 }
 
+/** Which of the server's block changes a client is missing, once it has applied its frames in order. */
+async function missingChanges(sink: ReturnType<typeof fakeSink>, engine: Room["engine"]): Promise<Array<[number, number]>> {
+  let held = new Map<number, number>();
+  for (const frame of sink.frames) {
+    if (frame.kind === "binary") held = new Map((await frame.sync)!.changes);
+    else if (frame.kind === "text" && frame.message.t === "tick") for (const [idx, block] of frame.message.blocks ?? []) held.set(idx, block);
+  }
+  return engine.state.blockChanges.changes().filter(([idx, block]) => held.get(idx) !== block);
+}
+
 const move = { forward: false, back: false, left: false, right: false, jump: false, sprint: false, crouch: false };
 
 async function makeRoom(worldId = "w1") {
@@ -81,18 +91,18 @@ describe("room lifecycle", () => {
     expect(room.playerCount()).toBe(2);
   });
 
-  // The world sync is gzipped off-thread, so a join has a gap in the middle.
-  test("a player whose socket closes mid-join is not left seated, or announced", async () => {
+  // Seating, sync and announcement are one step: a close can only come after it.
+  test("a player whose socket closes right behind the join is not left seated", async () => {
     const { room } = await makeRoom();
     const a = fakeSink();
     await room.join(claimsFor("alice", "w1", "owner"), a);
     const b = fakeSink();
     const joining = room.join(claimsFor("bob", "w1"), b);
     room.leave("bob", b); // what the socket's close handler does
-    expect(await joining).toBe(false);
+    expect(await joining).toBe(true);
     expect(room.playerCount()).toBe(1);
-    expect(a.messagesOf("playerJoined")).toHaveLength(0);
-    expect(b.frames.some((f) => f.kind === "binary")).toBe(false);
+    expect(a.messagesOf("playerJoined")).toHaveLength(1);
+    expect(a.messagesOf("playerLeft")).toHaveLength(1);
   });
 
   test("a 9th join is refused with ROOM_FULL", async () => {
@@ -902,8 +912,36 @@ describe("dimension shards (the nether online)", () => {
     120_000
   );
 
-  test("a traveler whose new world can't be sent is disconnected to try again, not left without updates", async () => {
-    const { room } = await makeRoom("w-nosync");
+  // Booting the nether stalls the server, so several ticks then run back to back,
+  // before anything that waits for a promise gets a turn.
+  test.each([0, 2])("two players entering different portals %p ticks apart both end up with the server's world", async (gap) => {
+    const worldId = `w-pair-${gap}`;
+    const { room } = await makeRoom(worldId);
+    const sinks = { alice: fakeSink(), bob: fakeSink() };
+    await room.join(claimsFor("alice", worldId, "owner"), sinks.alice);
+    await room.join(claimsFor("bob", worldId), sinks.bob);
+    room.engine.state.difficulty = "peaceful";
+    const tick = tickOf(room);
+    const enter = (id: string, portal: { x: number; y: number; z: number }) =>
+      room.engine.state.players.get(id)!.position.set(portal.x + 0.5, portal.y, portal.z + 0.5);
+    const portals = [room.engine.ensureArrival({ x: 100, y: 40, z: 100 }), room.engine.ensureArrival({ x: 160, y: 40, z: 160 })];
+    enter("alice", portals[0]);
+    for (let i = 0; i < gap; i += 1) tick();
+    enter("bob", portals[1]);
+    for (let i = 0; i < 70 && room.engine.state.players.size > 0; i += 1) tick();
+    for (let i = 0; i < 3; i += 1) tick();
+    await Bun.sleep(5); // whatever is still on its way
+    tick();
+
+    const nether = shardsOf(room).get("nether")!.engine as Room["engine"];
+    expect([...nether.state.players.keys()].sort()).toEqual(["alice", "bob"]);
+    expect(nether.state.blockChanges.changes().length).toBeGreaterThan(0);
+    expect(await missingChanges(sinks.alice, nether)).toEqual([]);
+    expect(await missingChanges(sinks.bob, nether)).toEqual([]);
+  });
+
+  test("a traveler whose new world can't be sent is disconnected to try again there, not left without updates", async () => {
+    const { room, persistence } = await makeRoom("w-nosync");
     const alice = fakeSink();
     await room.join(claimsFor("alice", "w-nosync", "owner"), alice);
     const inner = room as unknown as { failedTicks: number; buildWorldSync(shard: unknown): WorldSync };
@@ -913,10 +951,13 @@ describe("dimension shards (the nether online)", () => {
       throw new Error("can't be packed");
     };
     dwellThroughPortal(room, "alice", room.engine.ensureArrival({ x: 100, y: 40, z: 100 }), guardedTickOf(room));
-    await Bun.sleep(5);
-    expect(shardsOf(room).get("nether")!.engine.state.players.has("alice")).toBe(true);
     expect(alice.frames.at(-1)).toEqual({ kind: "close", code: 1011 });
     expect(inner.failedTicks).toBe(0);
+    await room.persist();
+    expect(await savedPlayer(persistence, "w-nosync", "alice")).toMatchObject([{ dimension: "nether" }]);
+    const again = fakeSink();
+    expect(await room.join(claimsFor("alice", "w-nosync", "owner"), again)).toBe(true);
+    expect(again.messagesOf("welcome")[0].dimension).toBe("nether");
   });
 
   // A dropped connection is usually noticed by the client first: it is back
@@ -960,7 +1001,6 @@ describe("dimension shards (the nether online)", () => {
     expect(shardsOf(room).has("nether")).toBe(false);
 
     dwellThroughPortal(room, "alice", portal, tick);
-    await new Promise((resolve) => setTimeout(resolve, 20)); // let the async gzip'd travel sync flush
 
     // The handoff: alice left the overworld engine and lives in the nether shard, latched.
     expect(room.engine.state.players.has("alice")).toBe(false);
@@ -997,7 +1037,6 @@ describe("dimension shards (the nether online)", () => {
 
     // Bob follows through the same portal — the shard already exists.
     dwellThroughPortal(room, "bob", portal, tick);
-    await new Promise((resolve) => setTimeout(resolve, 20));
     expect(nether.engine.state.players.has("bob")).toBe(true);
     tick();
     tick();
@@ -1016,7 +1055,6 @@ describe("dimension shards (the nether online)", () => {
     expect(aliceNether.timers.portalLatched).toBe(false);
     aliceNether.position.set(netherCell.x + 0.5, netherCell.y, netherCell.z + 0.5);
     for (let i = 0; i < 70 && nether.engine.state.players.has("alice"); i += 1) tick();
-    await new Promise((resolve) => setTimeout(resolve, 20));
     const aliceHome = room.engine.state.players.get("alice")!;
     expect(aliceHome).toBeDefined();
     expect(a.messagesOf("dim").at(-1)).toMatchObject({ dimension: "overworld" });
@@ -1032,7 +1070,6 @@ describe("dimension shards (the nether online)", () => {
     const tick = tickOf(room);
     const portal = room.engine.ensureArrival({ x: 100, y: 40, z: 100 });
     dwellThroughPortal(room, "alice", portal, tick);
-    await new Promise((resolve) => setTimeout(resolve, 20));
     const nether = shardsOf(room).get("nether")!;
 
     // A nether build persists under dimensions.nether with alice's slice stamped nether…
@@ -1063,7 +1100,6 @@ describe("dimension shards (the nether online)", () => {
     const tick = tickOf(room);
     const portal = room.engine.ensureArrival({ x: 100, y: 40, z: 100 });
     dwellThroughPortal(room, "alice", portal, tick);
-    await new Promise((resolve) => setTimeout(resolve, 20));
     const nether = shardsOf(room).get("nether")!;
     nether.engine.state.blockChanges.set(20, 40, 20, 3);
 
@@ -1091,7 +1127,6 @@ describe("dimension shards (the nether online)", () => {
     const tick = tickOf(room);
     const portal = room.engine.ensureArrival({ x: 100, y: 40, z: 100 });
     dwellThroughPortal(room, "bob", portal, tick);
-    await new Promise((resolve) => setTimeout(resolve, 20));
     const nether = shardsOf(room).get("nether")!;
     // The nether spawns hostiles on its own, but make it deterministic.
     pushMob(nether.engine.state as never, "imp", true, 30, 40, 30, () => 0.5);
@@ -1113,7 +1148,6 @@ describe("dimension shards (the nether online)", () => {
     await room.join(claimsFor("alice", "w-boot", "owner"), fakeSink());
     const portal = room.engine.ensureArrival({ x: 100, y: 40, z: 100 });
     dwellThroughPortal(room, "alice", portal, tick);
-    await new Promise((resolve) => setTimeout(resolve, 20));
     // The ONLY player slice in the persisted save now says nether…
     await room.persist();
     const stored = await persistence.loadWorld("w-boot");

@@ -51,17 +51,15 @@ type BunGlobal = { gzipSync(data: Uint8Array): Uint8Array; gunzipSync(data: Uint
 const bunZlib = (): BunGlobal | null => (typeof Bun !== "undefined" ? (Bun as unknown as BunGlobal) : null);
 
 /**
- * Gzips the world-sync payload into the one binary frame of the protocol. On the
- * server this must not yield to the event loop between snapshot and send (Bun's
- * gzipSync doesn't): a tick slipping in between would reach the client first,
- * and its edits, missing from the older snapshot, would be undone by it.
+ * Gzips the world-sync payload into the one binary frame of the protocol. Only
+ * the server (Bun) sends one, and synchronously on purpose: a promise between
+ * snapshot and send lets ticks in between, whose edits the client would then
+ * either miss or have undone by the older snapshot.
  */
-export async function gzipWorldSync(sync: WorldSync): Promise<Uint8Array> {
-  const json = new TextEncoder().encode(JSON.stringify(sync));
+export function gzipWorldSync(sync: WorldSync): Uint8Array {
   const bun = bunZlib();
-  if (bun) return bun.gzipSync(json);
-  const stream = new Blob([json]).stream().pipeThrough(new CompressionStream("gzip"));
-  return new Uint8Array(await new Response(stream).arrayBuffer());
+  if (!bun) throw new Error("world syncs are packed by the game server only");
+  return bun.gzipSync(new TextEncoder().encode(JSON.stringify(sync)));
 }
 
 /** Reverses gzipWorldSync. Null for garbage (a client should resync, not crash). */

@@ -87,12 +87,6 @@ type ClientConn = {
   role: "owner" | "member";
   /** Which dimension shard this client lives in (drives all tick fan-out + input routing). */
   dimension: DimensionId;
-  /**
-   * True from a travel handoff until the target dimension's worldSync has
-   * been sent. Tick frames are withheld meanwhile — they'd describe a world
-   * the client hasn't adopted yet and corrupt the replica it still runs.
-   */
-  pendingDimensionSync: boolean;
   sink: ClientSink;
   /** Highest pose seq applied (stale/replayed packets drop). */
   poseSeq: number;
@@ -369,35 +363,25 @@ export class Room {
     player.timers.portalLatched = true;
     player.timers.portalDwellSeconds = 0;
     conn.dimension = shard.dimension;
-    conn.shadow = null; // full SelfDelta next tick
     conn.lastPoseTick = this.tickCount;
     this.dirtySinceStore = true;
-    this.sendTravelSync(conn, shard);
+    // `dim` first (the client swaps its replica), then the world to fill it with.
+    conn.sink.send(encodeServerMessage({ t: "dim", dimension: shard.dimension, tick: this.tickCount, dayClock: shard.engine.state.dayClock }));
+    this.sendWorldSync(conn);
     this.broadcast({ t: "playerDim", id: conn.playerId, dimension: shard.dimension });
   }
 
-  /** `dim` first (the client swaps its replica), then the target worldSync. Tick frames are withheld until the sync is on the wire. */
-  private sendTravelSync(conn: ClientConn, shard: DimensionShard): void {
-    conn.pendingDimensionSync = true;
-    conn.sink.send(encodeServerMessage({ t: "dim", dimension: shard.dimension, tick: this.tickCount, dayClock: shard.engine.state.dayClock }));
-    // Packed right here, before the world moves on; async only so that a sync
-    // that can't even be built takes the same way out as one that can't be sent.
-    const packed = (async () => gzipWorldSync(this.buildWorldSync(shard)))();
-    void packed
-      .then((bytes) => {
-        this.bytesOut += bytes.length;
-        conn.sink.send(bytes);
-      })
-      .catch(() => {
-        // No sync means the client's fresh replica has no world state —
-        // resuming tick frames would corrupt it. Drop the socket with a
-        // NON-fatal code instead: the reconnect ladder re-joins into the
-        // right dimension with a full welcome + worldSync.
-        conn.sink.close(1011, "travel sync failed");
-      })
-      .finally(() => {
-        conn.pendingDimensionSync = false;
-      });
+  /**
+   * The client's whole world as of now; everything it held before is replaced.
+   * Snapshot and send are one step, so the frames before and after it leave no
+   * gap: ticks run back to back after a stall, and one of them slipping in
+   * between would be in neither.
+   */
+  private sendWorldSync(conn: ClientConn): void {
+    const bytes = gzipWorldSync(this.buildWorldSync(this.shardOf(conn)));
+    this.bytesOut += bytes.length;
+    conn.sink.send(bytes);
+    conn.shadow = null; // full SelfDelta with the next tick
   }
 
   /**
@@ -485,7 +469,7 @@ export class Room {
     if (this.commandLog.length > this.commandLogSize) this.commandLog.splice(0, this.commandLog.length - this.commandLogSize);
   }
 
-  /** Admits a verified ticket onto a socket: joins the engine and syncs the world. False: refused, or gone before the sync was ready. */
+  /** Admits a verified ticket onto a socket: joins the engine and syncs the world. False: refused. */
   async join(claims: TicketClaims, sink: ClientSink): Promise<boolean> {
     // A reconnecting member already owns a slot — only a genuinely NEW player
     // counts against capacity, so a dropped socket can always come back.
@@ -518,7 +502,6 @@ export class Room {
       skinId: claims.skinId,
       role: claims.role,
       dimension: shard.dimension,
-      pendingDimensionSync: false,
       sink,
       poseSeq: -1,
       lastPoseTick: this.tickCount,
@@ -546,12 +529,7 @@ export class Room {
         players: this.roster()
       })
     );
-    const sync = await gzipWorldSync(this.buildWorldSync(shard));
-    // The socket may have closed (or been replaced) while that compressed; the
-    // leave already ran, so announcing the player now would leave a ghost on
-    // everyone else's roster.
-    if (this.clients.get(claims.sub) !== conn) return false;
-    sink.send(sync);
+    this.sendWorldSync(conn);
     this.broadcast({ t: "playerJoined", player: this.rosterEntry(player, conn) }, claims.sub);
     return true;
   }
@@ -698,8 +676,7 @@ export class Room {
         // second is plenty for a genuine desync recovery.
         if (conn.budget.resync >= RESYNC_PER_SECOND) return;
         conn.budget.resync += 1;
-        conn.sink.send(await gzipWorldSync(this.buildWorldSync(this.shardOf(conn))));
-        conn.shadow = null; // resend the full self-delta next tick
+        this.sendWorldSync(conn);
         return;
       }
       case "kick": {
@@ -891,19 +868,10 @@ export class Room {
         includeProjectiles
       });
     }
-    // Hand travelers between shards AFTER every shard consumed its events —
-    // the handoff's own emissions (playerLeft/playerJoined echoes, the
-    // arrival portal's block writes) broadcast next tick, which is fine: the
-    // traveler receives a full worldSync and everyone else a playerDim now.
-    for (const travel of travels) this.travelPlayer(travel.playerId, travel.from, travel.target, travel.anchor);
-
     // The day clock is world time, owned by the overworld shard.
     const day = this.tickCount % DAY_INTERVAL_TICKS === 0 ? this.overworld.engine.state.dayClock : undefined;
 
     for (const conn of this.clients.values()) {
-      // Mid-swap: the client hasn't received its new dimension's worldSync
-      // yet — a tick frame now would corrupt the replica it still runs.
-      if (conn.pendingDimensionSync) continue;
       const buffered = conn.sink.bufferedAmount();
       if (buffered > BACKPRESSURE_KICK_BYTES) {
         conn.slowStrikes += 1;
@@ -915,8 +883,7 @@ export class Room {
       }
       conn.slowStrikes = 0;
       const shed = buffered > BACKPRESSURE_SOFT_BYTES;
-      const data = perShard.get(conn.dimension);
-      if (!data) continue; // shard born mid-tick (travel); its first step — and this client's first frame — is next tick
+      const data = perShard.get(conn.dimension)!; // no one changes shards between the step and here
       const message: TickMessage = {
         t: "tick",
         n: this.tickCount,
@@ -933,6 +900,12 @@ export class Room {
       this.bytesOut += encoded.length;
       conn.sink.send(encoded);
     }
+
+    // Hand travelers between shards once everyone, them included, has this
+    // tick's frame for the world they were in during it. What the handoff itself
+    // changes (the arrival portal's blocks) goes out next tick, and the
+    // traveler's worldSync has it already.
+    for (const travel of travels) this.travelPlayer(travel.playerId, travel.from, travel.target, travel.anchor);
 
     // Pose anchors between commands keep an offline replay's positions aligned.
     if (this.tickCount % POSE_CHECKPOINT_TICKS === 0) {
