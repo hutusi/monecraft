@@ -13,6 +13,7 @@ import type { AttributedGameEvent, GameEvent, PlayerId } from "./state";
  * someone decides. When in doubt, ask what it would look like on a friend's
  * screen. A personal event must be emitted with its player (inside their step or
  * dispatch, or with an explicit actor id); without one nobody can be left out.
+ * One that is both gets split: a catch is the angler's, its splash is everyone's.
  */
 export const EVENT_SCOPE: Record<GameEvent["type"], "personal" | "world"> = {
   died: "personal",
@@ -82,6 +83,7 @@ export const EVENT_SCOPE: Record<GameEvent["type"], "personal" | "world"> = {
   portalLit: "world",
   vehiclePlaced: "world",
   vehicleBoarded: "world",
+  fishingSplash: "world",
   doorToggled: "world",
   leverToggled: "world",
   buttonPressed: "world",

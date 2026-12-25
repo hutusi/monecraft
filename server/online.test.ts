@@ -297,6 +297,22 @@ describe("whose event it is", () => {
     expect(drainEvents(bob)).toContainEqual(expect.objectContaining({ type: "doorToggled", playerId: "alice" }));
   });
 
+  test("a friend's catch is a splash on the water, not a tug on your own rod", async () => {
+    online = await openOnlineRoom();
+    const alice = await online.join("alice", "owner");
+    const bob = await online.join("bob");
+    drainEvents(bob);
+    const bobber = alice.there.position.clone().setZ(alice.there.position.z - 2);
+    online.room.engine.state.blockChanges.set(Math.floor(bobber.x), Math.floor(bobber.y) - 1, Math.floor(bobber.z), BlockId.Water);
+    alice.there.inventory = holding(alice, createSlot("fishing_rod", 1));
+    alice.there.selectedSlot = 0;
+    alice.there.fishing = { position: bobber, timer: 0, biting: false }; // about to bite
+    await online.exchange();
+    const fishing = (player: OnlinePlayer) => drainEvents(player).flatMap((event) => (event.type.startsWith("fishing") ? [event.type] : []));
+    expect(fishing(alice)).toEqual(["fishingBite", "fishingSplash"]);
+    expect(fishing(bob)).toEqual(["fishingSplash"]);
+  });
+
   // Filtering goes by the player id, so a personal event without one would still reach everyone.
   test("every personal event of a busy minute names its player", async () => {
     online = await openOnlineRoom();

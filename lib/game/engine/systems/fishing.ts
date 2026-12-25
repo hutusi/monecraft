@@ -46,6 +46,7 @@ export function tryFish(state: GameState, player: PlayerState, emit: EmitGameEve
       player.inventory = consumeToolDurability(player.inventory, player.selectedSlot, 1, rng) ?? player.inventory;
       awardXp(player, FISHING_XP, emit);
       emit({ type: "fishingCaught", items, x, y, z });
+      emit({ type: "fishingSplash", cause: "catch", x, y, z });
     } else {
       emit({ type: "fishingReeledEmpty" });
     }
@@ -97,6 +98,8 @@ export function tickFishing(state: GameState, player: PlayerState, dt: number, r
   } else {
     fishing.biting = true;
     fishing.timer = FISHING_BITE_WINDOW_SECONDS;
-    emit({ type: "fishingBite", x: fishing.position.x, y: fishing.position.y, z: fishing.position.z });
+    const { x, y, z } = fishing.position;
+    emit({ type: "fishingBite", x, y, z });
+    emit({ type: "fishingSplash", cause: "bite", x, y, z });
   }
 }

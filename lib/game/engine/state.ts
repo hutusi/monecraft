@@ -631,6 +631,8 @@ export type GameEvent =
   | { type: "fishingBite"; x: number; y: number; z: number }
   | { type: "fishingCaught"; items: Array<{ itemId: string; count: number }>; x: number; y: number; z: number }
   | { type: "fishingReeledEmpty" }
+  /** The water a bite or a catch throws up: what a friend sees of it, where the two events above are the angler's own. */
+  | { type: "fishingSplash"; cause: "bite" | "catch"; x: number; y: number; z: number }
   | { type: "vehiclePlaced"; kind: VehicleKind }
   | { type: "vehiclePlaceFailed" }
   | { type: "vehicleBoarded"; kind: VehicleKind }
