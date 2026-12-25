@@ -1,0 +1,44 @@
+{
+  "cli_version": "0.7.5",
+  "checkpoint_id": "d59f3e5be870",
+  "session_id": "dd198a6b-0bee-462e-adad-ea73c84c4b4a",
+  "strategy": "manual-commit",
+  "created_at": "2026-12-25T14:48:00.867019Z",
+  "branch": "refactor/engine-split",
+  "checkpoints_count": 0,
+  "files_touched": [
+    "CHANGELOG.md",
+    "docs/architecture.md",
+    "lib/game/engine/GameEngine.multiplayer.test.ts",
+    "lib/game/engine/GameEngine.ts",
+    "lib/game/engine/players.ts",
+    "lib/game/spawn.ts"
+  ],
+  "agent": "Claude Code",
+  "model": "claude-opus-5-6",
+  "turn_id": "c7196b16426f",
+  "checkpoint_transcript_start": 2716,
+  "transcript_lines_at_start": 2716,
+  "token_usage": {
+    "input_tokens": 14,
+    "cache_creation_tokens": 19656,
+    "cache_read_tokens": 1648044,
+    "output_tokens": 10078,
+    "api_call_count": 7
+  },
+  "session_metrics": {
+    "turn_count": 18
+  },
+  "initial_attribution": {
+    "calculated_at": "2026-12-25T14:48:00.596202Z",
+    "agent_lines": 130,
+    "agent_removed": 111,
+    "human_added": 0,
+    "human_modified": 0,
+    "human_removed": 0,
+    "total_committed": 130,
+    "total_lines_changed": 241,
+    "agent_percentage": 100,
+    "metric_version": 2
+  }
+}
