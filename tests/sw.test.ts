@@ -22,6 +22,7 @@ type StubRequest = {
 type SwHooks = {
   classify: (request: StubRequest, origin: string) => "bypass" | "navigation" | "asset" | "shell-extra";
   extractShellAssets: (html: string) => string[];
+  assetsToKeep: (data: unknown, origin: string) => string[];
   SHELL_EXTRA_PATHS: Set<string>;
   MAX_ASSETS: number;
 };
@@ -122,5 +123,38 @@ describe("extractShellAssets", () => {
 
   test("returns nothing for HTML without static refs", () => {
     expect(sw.extractShellAssets("<html><body>hi</body></html>")).toEqual([]);
+  });
+});
+
+describe("sw.js keep-assets message", () => {
+  const { assetsToKeep, MAX_ASSETS } = loadSw();
+  const keep = (urls: unknown) => assetsToKeep({ type: "keep-assets", urls }, ORIGIN);
+
+  test("keeps this site's build files", () => {
+    expect(keep([`${ORIGIN}/_next/static/chunks/game.js`, `${ORIGIN}/_next/static/media/font.woff2`])).toEqual([
+      `${ORIGIN}/_next/static/chunks/game.js`,
+      `${ORIGIN}/_next/static/media/font.woff2`
+    ]);
+  });
+
+  test("refuses anything else a message might ask for", () => {
+    expect(
+      keep([
+        `${ORIGIN}/api/worlds`,
+        `${ORIGIN}/`,
+        "https://elsewhere.example/_next/static/x.js",
+        `${ORIGIN}/_next/static/../../api/worlds`,
+        "not a url",
+        7,
+        null
+      ])
+    ).toEqual([]);
+    expect(keep("not a list")).toEqual([]);
+    expect(assetsToKeep(null, ORIGIN)).toEqual([]);
+    expect(assetsToKeep({ type: "other", urls: [`${ORIGIN}/_next/static/chunks/game.js`] }, ORIGIN)).toEqual([]);
+  });
+
+  test("never more than the cache holds", () => {
+    expect(keep(Array.from({ length: MAX_ASSETS + 50 }, (_, i) => `${ORIGIN}/_next/static/chunks/${i}.js`))).toHaveLength(MAX_ASSETS);
   });
 });

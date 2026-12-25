@@ -55,7 +55,6 @@ function makeState(mobs: MobState[]): GameState {
     world,
     blockChanges: createBlockChangeTracker(world),
     primedTnt: new Map<number, number>(),
-    worldMeshDirty: false,
     difficulty: "normal", // baseline 1× mob-damage multiplier
     mobs,
     projectiles: [],

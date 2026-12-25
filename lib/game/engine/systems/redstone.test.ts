@@ -67,8 +67,7 @@ function makeFixture(world = makeWorld(), mobs: MobState[] = []): Fixture {
     mobs,
     vehicles: [],
     primedTnt: new Map<number, number>(),
-    redstone,
-    worldMeshDirty: false
+    redstone
   } as unknown as GameState;
   return { state, events, emit: (e) => events.push(e), player, redstone };
 }
@@ -280,11 +279,9 @@ describe("redstone power", () => {
     place(fx, 12, Y, 10, BlockId.RedstoneLamp);
     pass(fx); // settle
     fx.state.blockChanges.drainEditsDetailed(); // clear the journal
-    fx.state.worldMeshDirty = false;
     pass(fx);
     pass(fx);
     expect(fx.state.blockChanges.drainEditsDetailed()).toHaveLength(0);
-    expect(fx.state.worldMeshDirty).toBe(false);
   });
 
   test("seedRedstoneCells recovers every component from the block diff", () => {

@@ -1,4 +1,4 @@
-import { and, eq, gt, isNull, lt, or, sql } from "drizzle-orm";
+import { and, eq, getTableColumns, gt, isNull, lt, or, sql } from "drizzle-orm";
 import type { Db } from "@/db";
 import { schema } from "@/db";
 import { MAX_ONLINE_PROFILES, MAX_WORLDS_PER_PROFILE, WORLDGEN_VERSION } from "@/lib/game/config";
@@ -53,7 +53,14 @@ export type WorldSummary = {
 type Failure = { ok: false; error: "not-found" | "forbidden" | "conflict" | "invalid" | "expired" };
 const fail = (error: Failure["error"]): Failure => ({ ok: false, error });
 
-function toSummary(world: typeof schema.worlds.$inferSelect, role: "owner" | "member"): WorldSummary {
+/**
+ * Everything about a world except the save itself. A bare `select()` would drag
+ * the blob (megabytes, for a well-played world) out of the database for every
+ * world in a list just to show its name; only getSaveBlob wants it.
+ */
+const { saveBlob, ...worldColumns } = getTableColumns(schema.worlds);
+
+function toSummary(world: Omit<typeof schema.worlds.$inferSelect, "saveBlob">, role: "owner" | "member"): WorldSummary {
   return {
     id: world.id,
     name: world.name,
@@ -165,7 +172,7 @@ async function membership(db: Db, userId: string, worldId: string) {
 /** Every world the user may play, owner first then most recently updated. */
 export async function listWorlds(db: Db, userId: string): Promise<WorldSummary[]> {
   const rows = await db
-    .select({ world: schema.worlds, role: schema.worldMembers.role })
+    .select({ world: worldColumns, role: schema.worldMembers.role })
     .from(schema.worldMembers)
     .innerJoin(schema.worlds, eq(schema.worldMembers.worldId, schema.worlds.id))
     .where(eq(schema.worldMembers.userId, userId));
@@ -244,7 +251,7 @@ export async function createWorld(db: Db, userId: string, input: CreateWorldInpu
         hardcore: input.hardcore ?? false,
         worldgenVersion: WORLDGEN_VERSION
       })
-      .returning();
+      .returning(worldColumns);
     await tx.insert(schema.worldMembers).values({ worldId: id, userId, role: "owner" });
     return { ok: true, world: toSummary(world, "owner") };
   });
@@ -253,7 +260,7 @@ export async function createWorld(db: Db, userId: string, input: CreateWorldInpu
 export async function getWorld(db: Db, userId: string, worldId: string): Promise<{ ok: true; world: WorldSummary } | Failure> {
   const member = await membership(db, userId, worldId);
   if (!member) return fail("not-found"); // membership-gated: outsiders can't probe ids
-  const [world] = await db.select().from(schema.worlds).where(eq(schema.worlds.id, worldId));
+  const [world] = await db.select(worldColumns).from(schema.worlds).where(eq(schema.worlds.id, worldId));
   if (!world) return fail("not-found");
   return { ok: true, world: toSummary(world, member.role) };
 }
@@ -298,7 +305,10 @@ export async function getSaveBlob(
 ): Promise<{ ok: true; blob: Uint8Array | null; saveVersion: number | null; saveRevision: number; updatedAt: string } | Failure> {
   const member = await membership(db, userId, worldId);
   if (!member) return fail("not-found");
-  const [world] = await db.select().from(schema.worlds).where(eq(schema.worlds.id, worldId));
+  const [world] = await db
+    .select({ ...worldColumns, saveBlob })
+    .from(schema.worlds)
+    .where(eq(schema.worlds.id, worldId));
   if (!world) return fail("not-found");
   if (world.kind !== "sp-cloud") return fail("invalid");
   // `updatedAt` rides along so a device upgrading off the legacy timestamp cursor
@@ -343,7 +353,7 @@ export async function putSaveBlob(
   // 500. saveVersion is a small format version; baseRevision a monotonic counter.
   if (!Number.isInteger(saveVersion) || saveVersion < 0 || saveVersion > INT32_MAX || blob.byteLength === 0) return fail("invalid");
   if (baseRevision !== null && (!Number.isInteger(baseRevision) || baseRevision < 0 || baseRevision > INT32_MAX)) return fail("invalid");
-  const [world] = await db.select().from(schema.worlds).where(eq(schema.worlds.id, worldId));
+  const [world] = await db.select(worldColumns).from(schema.worlds).where(eq(schema.worlds.id, worldId));
   if (!world) return fail("not-found");
   if (world.kind !== "sp-cloud") return fail("invalid");
   // Fold the stale check into the UPDATE predicate so two writers with the same
@@ -398,7 +408,7 @@ export async function resolveInvite(db: Db, token: string): Promise<{ ok: true; 
   if (!invite) return fail("not-found");
   if (invite.expiresAt && invite.expiresAt.getTime() < Date.now()) return fail("expired");
   if (invite.maxUses !== null && invite.uses >= invite.maxUses) return fail("expired");
-  const [world] = await db.select().from(schema.worlds).where(eq(schema.worlds.id, invite.worldId));
+  const [world] = await db.select(worldColumns).from(schema.worlds).where(eq(schema.worlds.id, invite.worldId));
   if (!world) return fail("not-found");
   return { ok: true, worldId: world.id, worldName: world.name };
 }
@@ -464,7 +474,7 @@ export async function mintTicket(
 ): Promise<{ ok: true; ticket: string } | Failure> {
   const member = await membership(db, user.id, worldId);
   if (!member) return fail("not-found");
-  const [world] = await db.select().from(schema.worlds).where(eq(schema.worlds.id, worldId));
+  const [world] = await db.select(worldColumns).from(schema.worlds).where(eq(schema.worlds.id, worldId));
   if (!world) return fail("not-found");
   if (world.kind !== "mp") return fail("invalid");
   let name = user.name;

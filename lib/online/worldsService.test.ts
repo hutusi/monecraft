@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, test } from "bun:test";
+import { afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test";
 import { closeTestDb, createTestDb, type TestDb } from "@/db/testDb";
 import { schema } from "@/db";
 import { MAX_ONLINE_PROFILES, MAX_WORLDS_PER_PROFILE } from "@/lib/game/config";
@@ -296,6 +296,39 @@ describe("save blobs (LWW)", () => {
     expect((await putSaveBlob(asDb(), "alice", id, blob("v1"), 18, null)).ok).toBe(true);
     expect((await getSaveBlob(asDb(), "alice", id)).ok).toBe(true);
   });
+});
+
+test("only downloading a save reads the save: lists, tickets and invites leave the blob in the database", async () => {
+  const cloud = await makeWorld("alice", "sp-cloud");
+  const shared = await makeWorld("alice", "mp");
+  const invite = await createInvite(asDb(), "alice", shared);
+  if (!invite.ok) throw new Error(invite.error);
+
+  const query = spyOn(db.$client, "query");
+  try {
+    /** The SELECT columns of every query one call sends. */
+    const columnsRead = async (call: () => Promise<unknown>) => {
+      query.mockClear();
+      await call();
+      return query.mock.calls.map(([sql]) => sql.split(" from ")[0]).join("\n");
+    };
+    expect(await columnsRead(() => getSaveBlob(asDb(), "alice", cloud))).toContain('"save_blob"'); // the check can tell
+    for (const call of [
+      () => listWorlds(asDb(), "alice"),
+      () => getWorld(asDb(), "alice", cloud),
+      () => resolveInvite(asDb(), invite.token),
+      () => mintTicket(asDb(), { id: "alice", name: "Alice" }, shared, "secret")
+    ]) {
+      const columns = await columnsRead(call);
+      expect(columns).toContain('"worldgen_version"'); // it did read the world
+      expect(columns.split("\n").filter((sql) => sql.startsWith("select") && sql.includes('"save_blob"'))).toEqual([]);
+    }
+    // An upload writes the blob but has no reason to read the old one back.
+    const upload = await columnsRead(() => putSaveBlob(asDb(), "alice", cloud, new Uint8Array([1]), 18, null));
+    expect(upload.split("\n").filter((sql) => sql.startsWith("select") && sql.includes('"save_blob"'))).toEqual([]);
+  } finally {
+    query.mockRestore();
+  }
 });
 
 describe("account profiles", () => {

@@ -127,6 +127,8 @@ export type UseMinecraftGameOptions = {
   onQuitToWorlds: () => void;
   /** Re-read this world from disk by forcing a fresh mount (used by Load/Reset). */
   onReloadWorld: () => void;
+  /** Called once there is something to look at: the first frame, or an error panel instead of one. */
+  onFirstFrame: () => void;
 };
 
 export function useMinecraftGame(opts: UseMinecraftGameOptions) {
@@ -144,6 +146,10 @@ export function useMinecraftGame(opts: UseMinecraftGameOptions) {
   const [locked, setLocked] = useState(false);
   const [saveMessage, setSaveMessage] = useState("");
   const [rendererError, setRendererError] = useState<string | null>(null);
+  /** Set when an error stopped the game loop; `rewinds` = the state in memory is not to be saved. */
+  const [crash, setCrash] = useState<{ rewinds: boolean } | null>(null);
+  /** True while the browser has taken the WebGL context away (GPU reset, too many tabs). */
+  const [graphicsLost, setGraphicsLost] = useState(false);
   const [audioSettings, setAudioSettings] = useState<AudioSettings>(DEFAULT_AUDIO_SETTINGS);
   // The live input controller — a ref (not a closure capture) so the rAF loop
   // and event drain always act on the current one, which lets a touch/desktop
@@ -173,6 +179,7 @@ export function useMinecraftGame(opts: UseMinecraftGameOptions) {
   // The shell's remount trigger, fixed for the mount's life (like the world id);
   // a ref so the rAF event drain can fire portal travel without an opts dep.
   const onReloadWorldRef = useRef(opts.onReloadWorld);
+  const onFirstFrameRef = useRef(opts.onFirstFrame);
 
   // Audio is a global preference loaded after mount: render never touches
   // localStorage (SSR), and the setState hops a microtask like the
@@ -374,7 +381,10 @@ export function useMinecraftGame(opts: UseMinecraftGameOptions) {
     if (!created.ok) {
       // Microtask: reporting an init failure from inside the effect body
       // would count as a cascading synchronous setState.
-      queueMicrotask(() => setRendererError(created.error));
+      queueMicrotask(() => {
+        setRendererError(created.error);
+        onFirstFrameRef.current();
+      });
       return;
     }
     const renderer = created.renderer;
@@ -408,6 +418,18 @@ export function useMinecraftGame(opts: UseMinecraftGameOptions) {
     const onViewportChange = () => renderer.handleResize();
     window.addEventListener("resize", onViewportChange);
     window.addEventListener("orientationchange", onViewportChange);
+
+    // Three.js rebuilds itself when the browser gives the context back. Until
+    // then the player can't see, so stop the world rather than let them die blind.
+    const canvas = renderer.domElement;
+    const onContextLost = () => {
+      setGraphicsLost(true);
+      liveInput().release();
+      gameEngine.dispatch({ type: "pause" });
+    };
+    const onContextRestored = () => setGraphicsLost(false);
+    canvas.addEventListener("webglcontextlost", onContextLost);
+    canvas.addEventListener("webglcontextrestored", onContextRestored);
 
     // Autoplay policy: the AudioContext may only start inside a user gesture.
     // pointerdown matters on touch: touch-action none can suppress the
@@ -457,17 +479,22 @@ export function useMinecraftGame(opts: UseMinecraftGameOptions) {
 
     let minimap: MinimapRenderer | null = null;
     let animationFrame = 0;
+    let firstFrame = true;
+    /** True while the engine is mid-step, when an error may leave it half-updated. */
+    let simulating = false;
     // Catch-up stepping (createAccumulator): bounded substeps keep sim time
     // tracking wall time on slow frames — see lib/game/engine/tickDriver.ts.
     const accumulator = createAccumulator({ startMs: performance.now() });
-    const clock = () => {
+    const frame = () => {
       const now = performance.now();
+      simulating = true;
       const frameSeconds = accumulator.advance(now, (dt) => gameEngine.step(dt, liveInput().input));
 
       // Online: replicated server events (mob deaths, other players' block
       // edits, …) join the local drain so toasts/audio/particles treat them
       // exactly like local ones.
       const events = online ? [...gameEngine.consumeEvents(), ...online.drainEvents()] : gameEngine.consumeEvents();
+      simulating = false;
       for (const event of events) {
         // Advancement unlocks broadcast to the whole room; only surface (toast +
         // chime) your own — the server tags each with the earning player.
@@ -570,11 +597,41 @@ export function useMinecraftGame(opts: UseMinecraftGameOptions) {
 
       online?.afterFrame(now);
       if (!minimap && minimapNodeRef.current) minimap = createMinimapRenderer(minimapNodeRef.current);
-      // The minimap must read worldMeshDirty before renderer.sync clears it.
       minimap?.sync(gameEngine.state, now);
       renderer.sync(gameEngine.state, now);
       audio.sync(gameEngine.state, frameSeconds);
       renderer.render();
+      if (firstFrame) {
+        firstFrame = false;
+        onFirstFrameRef.current();
+      }
+    };
+    /**
+     * An error ends the loop: repeating it 60 times a second helps nobody. If it
+     * came from drawing or sound, the world itself is fine and the teardown below
+     * saves it as usual. If it came from the simulation, the world may be half-way
+     * through a change, so the last save must stand — the skip flag holds back
+     * every write that follows (teardown, autosave, page close).
+     */
+    const stop = (error: unknown) => {
+      console.error("the game loop stopped:", error);
+      let intact = !simulating;
+      try {
+        if (intact) gameEngine.serialize();
+      } catch {
+        intact = false;
+      }
+      if (!intact) skipUnmountSaveRef.current = true;
+      setCrash({ rewinds: !intact });
+      onFirstFrameRef.current();
+    };
+    const clock = () => {
+      try {
+        frame();
+      } catch (error) {
+        stop(error);
+        return;
+      }
       animationFrame = requestAnimationFrame(clock);
     };
     animationFrame = requestAnimationFrame(clock);
@@ -595,7 +652,8 @@ export function useMinecraftGame(opts: UseMinecraftGameOptions) {
       // The session is NOT disposed here: GameShell owns it (it created it),
       // because online dimension travel remounts this hook around the SAME
       // live socket — disposing on unmount would kill the connection mid-swap.
-      // The shell disposes on quit/reload/delete instead.
+      // The shell disposes when the screen is left; MinecraftGame, when the
+      // game has stopped for good.
       delete window.__monecraft;
       rendererRef.current = null;
       minimap?.dispose();
@@ -607,6 +665,9 @@ export function useMinecraftGame(opts: UseMinecraftGameOptions) {
       document.removeEventListener("mousedown", unlockAudio);
       document.removeEventListener("keydown", unlockAudio);
       document.removeEventListener("pointerdown", unlockAudio);
+      canvas.removeEventListener("webglcontextlost", onContextLost);
+      canvas.removeEventListener("webglcontextrestored", onContextRestored);
+      setGraphicsLost(false);
       window.removeEventListener("resize", onViewportChange);
       window.removeEventListener("orientationchange", onViewportChange);
       audioRef.current = null;
@@ -631,6 +692,8 @@ export function useMinecraftGame(opts: UseMinecraftGameOptions) {
     attachMinimap,
     locked,
     rendererError,
+    crash,
+    graphicsLost,
     online: opts.online ?? null,
     gameMode: snapshot.gameMode,
     difficulty: snapshot.difficulty,
@@ -728,17 +791,20 @@ export function useMinecraftGame(opts: UseMinecraftGameOptions) {
       }
     },
     loadNow: () => {
-      void worldSaves.read(worldIdRef.current).then((save) => {
-        if (!save) {
-          flashMessage("No save found", 1400);
-          return;
-        }
-        flashMessage("Loaded");
-        // Remount this world (no page reload) so the engine re-reads the saved blob.
-        // Suppress the unmount save so it can't overwrite the blob we're reloading.
-        skipUnmountSaveRef.current = true;
-        scheduleTimeout(() => opts.onReloadWorld(), 120);
-      });
+      void worldSaves.read(worldIdRef.current).then(
+        (save) => {
+          if (!save) {
+            flashMessage("No save found", 1400);
+            return;
+          }
+          flashMessage("Loaded");
+          // Remount this world (no page reload) so the engine re-reads the saved blob.
+          // Suppress the unmount save so it can't overwrite the blob we're reloading.
+          skipUnmountSaveRef.current = true;
+          scheduleTimeout(() => opts.onReloadWorld(), 120);
+        },
+        () => flashMessage("Couldn't read the save", 1400) // keep playing: the session in memory is intact
+      );
     },
     resetNow: () => {
       setSaveMessage("Resetting...");

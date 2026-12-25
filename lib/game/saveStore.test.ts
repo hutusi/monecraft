@@ -142,13 +142,89 @@ describe("worldSaveStore", () => {
       expect(storage.getItem(worldSaveKey("w1"))).not.toBeNull();
     });
 
-    test("a corrupt localStorage blob reads null and is left in place", async () => {
+    test("a corrupt localStorage blob rejects and is left in place", async () => {
       const { kv } = createFakeKv();
       const storage = memoryStorage({ [worldSaveKey("w1")]: "{not json" });
       const store = createWorldSaveStore({ kv, storage });
-      expect(await store.read("w1")).toBeNull();
+      await expect(store.read("w1")).rejects.toMatchObject({ reason: "corrupt" });
       await settle();
       expect(storage.getItem(worldSaveKey("w1"))).toBe("{not json");
+    });
+  });
+
+  // Null means "no save exists" and nothing else: the caller boots a fresh world
+  // on it, and that world's autosave replaces whatever is stored.
+  describe("a save that exists but can't be read rejects, never reads as absent", () => {
+    test("a record from a newer build is reported as newer and left untouched", async () => {
+      const { kv, data } = createFakeKv();
+      const future = { ...sampleSave(1), version: 99 };
+      data.set("w1", future);
+      const store = createWorldSaveStore({ kv, storage: memoryStorage() });
+      await expect(store.read("w1")).rejects.toMatchObject({ name: "UnreadableSaveError", reason: "newer" });
+      expect(data.get("w1")).toEqual(future);
+    });
+
+    test("a record that isn't a save is reported as corrupt", async () => {
+      const { kv, data } = createFakeKv();
+      data.set("w1", { hello: "world" });
+      await expect(createWorldSaveStore({ kv, storage: memoryStorage() }).read("w1")).rejects.toMatchObject({ reason: "corrupt" });
+    });
+
+    test("a failed disk read is reported as unavailable, and a retry can succeed", async () => {
+      const { kv, data } = createFakeKv();
+      data.set("w1", sampleSave(3));
+      const get = kv.get;
+      kv.get = () => Promise.reject(new Error("disk error"));
+      const store = createWorldSaveStore({ kv, storage: memoryStorage() });
+      await expect(store.read("w1")).rejects.toMatchObject({ reason: "unavailable" });
+      kv.get = get;
+      expect(await store.read("w1")).toEqual(sampleSave(3));
+    });
+
+    // A browser that has held worlds in IndexedDB and now can't open it must not
+    // degrade to the (empty) localStorage keys and report every world as absent.
+    test("IndexedDB failing to open is unavailable once this browser has used it, and is probed again", async () => {
+      const storage = memoryStorage();
+      const healthy = createFakeKv();
+      await createWorldSaveStore({ kv: healthy.kv, storage }).write("w1", sampleSave(5));
+
+      const nextSession = createFakeKv();
+      nextSession.data.set("w1", sampleSave(5));
+      let open = false;
+      nextSession.kv.ready = async () => open;
+      const store = createWorldSaveStore({ kv: nextSession.kv, storage });
+      await expect(store.read("w1")).rejects.toMatchObject({ reason: "unavailable" });
+      open = true;
+      expect(await store.read("w1")).toEqual(sampleSave(5));
+    });
+  });
+
+  describe("backup", () => {
+    test("keeps the raw unreadable record under its own key, invisible to the migration sweep", async () => {
+      const { kv, data } = createFakeKv();
+      const damaged = { version: 18, seed: "oops" };
+      data.set("w1", damaged);
+      const store = createWorldSaveStore({ kv, storage: memoryStorage(), now: () => 42 });
+      await store.backup("w1");
+      await store.write("w1", sampleSave(1));
+      expect(data.get("minecraft_save_backup_w1_42")).toEqual(damaged);
+      expect(data.get("w1")).toEqual(sampleSave(1));
+    });
+
+    test("covers a raw localStorage blob, in both modes", async () => {
+      const { kv, data } = createFakeKv();
+      await createWorldSaveStore({ kv, storage: memoryStorage({ [worldSaveKey("w1")]: "{bad" }), now: () => 1 }).backup("w1");
+      expect(data.get("minecraft_save_backup_w1_1")).toBe("{bad");
+
+      const storage = memoryStorage({ [worldSaveKey("w1")]: "{bad" });
+      await createWorldSaveStore({ kv: createFakeKv({ unavailable: true }).kv, storage, now: () => 1 }).backup("w1");
+      expect(storage.getItem("minecraft_save_backup_w1_1")).toBe("{bad");
+    });
+
+    test("rejects when the copy doesn't land, so nothing gets overwritten without one", async () => {
+      const { kv, data } = createFakeKv({ failPuts: true });
+      data.set("w1", { junk: true });
+      await expect(createWorldSaveStore({ kv, storage: memoryStorage() }).backup("w1")).rejects.toThrow("put failed");
     });
   });
 

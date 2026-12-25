@@ -87,12 +87,8 @@ type ClientConn = {
   role: "owner" | "member";
   /** Which dimension shard this client lives in (drives all tick fan-out + input routing). */
   dimension: DimensionId;
-  /**
-   * True from a travel handoff until the target dimension's worldSync has
-   * been sent. Tick frames are withheld meanwhile — they'd describe a world
-   * the client hasn't adopted yet and corrupt the replica it still runs.
-   */
-  pendingDimensionSync: boolean;
+  /** A tick went by without its frame. Nothing repeats what that one carried, so the next frame comes with a whole worldSync. */
+  missedFrame: boolean;
   sink: ClientSink;
   /** Highest pose seq applied (stale/replayed packets drop). */
   poseSeq: number;
@@ -131,6 +127,7 @@ const CLIENT_LOCAL_STATS = new Set(["play_time", "distance_walked"]);
 
 const PERSIST_INTERVAL_TICKS = 20 * 60; // 60s
 const KEYFRAME_INTERVAL_TICKS = 20 * 5; // 5s
+const MAX_FAILED_TICKS = 20; // 1s of nothing but errors
 const DAY_INTERVAL_TICKS = 20; // 1s
 const POSE_CHECKPOINT_TICKS = 20; // 1s — log pose anchors between commands
 const MOB_DEADBAND_SQ = 0.05 * 0.05;
@@ -184,6 +181,8 @@ export class Room {
   private readonly persistence: Persistence;
   private ticker: FixedTicker | null = null;
   private tickCount = 0;
+  /** Consecutive ticks that threw (see guardedTick). */
+  private failedTicks = 0;
   /**
    * Marks state a store must not miss. It is NOT the whole trigger: an occupied
    * room persists on the interval regardless (see tick()), because only five
@@ -193,6 +192,8 @@ export class Room {
   /** The in-flight store, and whether one more is owed after it. See persist(). */
   private storing: Promise<void> | null = null;
   private storeAgain = false;
+  /** A store is due — the interval came round, or one was refused while ticks failed: the next good tick starts it. */
+  private storeOwed = false;
   /**
    * The nether's world half from an evicted shard, re-emitted by composeSave
    * until a new shard (whose boot save carries it) supersedes it. The
@@ -328,49 +329,63 @@ export class Room {
    * same machinery leave/join use); position is replaced by the target-side
    * arrival portal, latched so they don't immediately bounce back. Mobs
    * (pets included) and vehicles stay behind — they are dimension state.
+   *
+   * A trip that fails is the traveler's alone: it neither fails the tick nor
+   * costs them anything. What is likeliest to fail (booting the target world,
+   * building the portal) runs before they are touched, so they simply stay. From
+   * there until they are seated, their slice sits with the offline players, where
+   * a save and a rejoin both look.
    */
   private travelPlayer(playerId: string, from: DimensionShard, target: DimensionId, anchor: { x: number; y: number; z: number }): void {
     const conn = this.clients.get(playerId);
     if (!conn || conn.dimension !== from.dimension) return; // left or already handed off
-    const slice = from.engine.removePlayer(playerId);
-    if (!slice) return;
-    const shard = this.ensureShard(target);
-    const player = shard.engine.addPlayer({ id: playerId, restore: slice });
-    const pos = shard.engine.ensureArrival(anchor);
+    try {
+      const shard = this.ensureShard(target);
+      const arrival = shard.engine.ensureArrival(anchor);
+      const slice = from.engine.removePlayer(playerId);
+      if (!slice) return;
+      this.offlinePlayers.set(playerId, slice);
+      const player = shard.engine.addPlayer({ id: playerId, restore: slice });
+      this.offlinePlayers.delete(playerId);
+      this.arrive(conn, shard, player, arrival);
+    } catch (error) {
+      console.error(`room ${this.worldId}: ${playerId}'s trip to the ${target} failed:`, error);
+      if (from.engine.state.players.has(playerId)) return; // never left
+      conn.sink.close(1011, "travel failed"); // retryable: rejoining seats them from the slice
+      this.leave(playerId);
+    }
+  }
+
+  /** The traveler is seated in the target engine: put them in the portal and tell everyone. */
+  private arrive(conn: ClientConn, shard: DimensionShard, player: PlayerState, pos: { x: number; y: number; z: number }): void {
     player.position.set(pos.x + 0.5, pos.y, pos.z + 0.5);
     player.velocity.set(0, 0, 0);
     player.onGround = false;
     // Arriving INSIDE a portal: latch the dwell or the return trip fires in 3s.
     player.timers.portalLatched = true;
     player.timers.portalDwellSeconds = 0;
-    conn.dimension = target;
-    conn.shadow = null; // full SelfDelta next tick
+    conn.dimension = shard.dimension;
     conn.lastPoseTick = this.tickCount;
     this.dirtySinceStore = true;
-    this.sendTravelSync(conn, shard);
-    this.broadcast({ t: "playerDim", id: playerId, dimension: target });
+    shard.engine.recordArrival(conn.playerId, pos);
+    // `dim` first (the client swaps its replica), then the world to fill it with.
+    conn.sink.send(encodeServerMessage({ t: "dim", dimension: shard.dimension, tick: this.tickCount, dayClock: shard.engine.state.dayClock }));
+    this.sendWorldSync(conn);
+    this.broadcast({ t: "playerDim", id: conn.playerId, dimension: shard.dimension });
   }
 
-  /** `dim` first (the client swaps its replica), then the target worldSync. Tick frames are withheld until the sync is on the wire. */
-  private sendTravelSync(conn: ClientConn, shard: DimensionShard): void {
-    conn.pendingDimensionSync = true;
-    conn.sink.send(encodeServerMessage({ t: "dim", dimension: shard.dimension, tick: this.tickCount, dayClock: shard.engine.state.dayClock }));
-    const sync = this.buildWorldSync(shard);
-    void gzipWorldSync(sync)
-      .then((bytes) => {
-        this.bytesOut += bytes.length;
-        conn.sink.send(bytes);
-      })
-      .catch(() => {
-        // No sync means the client's fresh replica has no world state —
-        // resuming tick frames would corrupt it. Drop the socket with a
-        // NON-fatal code instead: the reconnect ladder re-joins into the
-        // right dimension with a full welcome + worldSync.
-        conn.sink.close(1011, "travel sync failed");
-      })
-      .finally(() => {
-        conn.pendingDimensionSync = false;
-      });
+  /**
+   * The client's whole world as of now; everything it held before is replaced.
+   * Snapshot and send are one step, so the frames before and after it leave no
+   * gap: ticks run back to back after a stall, and one of them slipping in
+   * between would be in neither.
+   */
+  private sendWorldSync(conn: ClientConn): void {
+    const bytes = gzipWorldSync(this.buildWorldSync(this.shardOf(conn)));
+    this.bytesOut += bytes.length;
+    conn.sink.send(bytes);
+    conn.missedFrame = false;
+    conn.shadow = null; // full SelfDelta with the next tick
   }
 
   /**
@@ -399,14 +414,27 @@ export class Room {
     this.dirtySinceStore = true;
   }
 
-  /** Starts the 20 Hz ticker (index.ts calls this once after construction). */
-  start(setTimer?: (fn: () => void, ms: number) => ReturnType<typeof setTimeout>, clearTimer?: (id: ReturnType<typeof setTimeout>) => void): void {
-    this.ticker = createFixedTicker({
-      onTick: (dt) => this.tick(dt),
-      now: () => this.now(),
-      ...(setTimer ? { setTimer } : {}),
-      ...(clearTimer ? { clearTimer } : {})
-    });
+  /** Starts the 20 Hz ticker (the registry calls this once after construction). `onFault`: the simulation keeps throwing — drop this room. */
+  start(onFault: () => void = () => {}): void {
+    this.ticker = createFixedTicker({ onTick: (dt) => this.guardedTick(dt, onFault), now: () => this.now() });
+  }
+
+  /**
+   * One tick that can't take its neighbours down: the timer callback is shared
+   * process-wide ground, and an escaping throw would exit the process with every
+   * other room in it. An isolated failure costs one tick; a run of them means
+   * this world's state is broken, and the room is handed back to be dropped.
+   */
+  private guardedTick(dt: number, onFault: () => void): void {
+    if (this.failedTicks >= MAX_FAILED_TICKS) return; // already faulted; a catch-up burst may still be draining
+    try {
+      this.tick(dt);
+    } catch (error) {
+      for (const conn of this.clients.values()) conn.missedFrame = true;
+      this.failedTicks += 1;
+      if (this.failedTicks === 1) console.error(`room ${this.worldId} tick ${this.tickCount} failed:`, error);
+      if (this.failedTicks === MAX_FAILED_TICKS) onFault();
+    }
   }
 
   playerCount(): number {
@@ -446,7 +474,7 @@ export class Room {
     if (this.commandLog.length > this.commandLogSize) this.commandLog.splice(0, this.commandLog.length - this.commandLogSize);
   }
 
-  /** Admits a verified ticket onto a socket: joins the engine and syncs the world. */
+  /** Admits a verified ticket onto a socket: joins the engine and syncs the world. False: refused. */
   async join(claims: TicketClaims, sink: ClientSink): Promise<boolean> {
     // A reconnecting member already owns a slot — only a genuinely NEW player
     // counts against capacity, so a dropped socket can always come back.
@@ -456,13 +484,16 @@ export class Room {
       return false;
     }
     // A reconnect replaces the old socket (the stale one is closed silently).
-    this.clients.get(claims.sub)?.sink.close(CLOSE_KICKED, "replaced by a new connection");
+    const replaced = this.clients.get(claims.sub);
+    replaced?.sink.close(CLOSE_KICKED, "replaced by a new connection");
     this.clients.delete(claims.sub);
 
     const restore = this.offlinePlayers.get(claims.sub) ?? null;
     // Seat the player where their slice left them — a player who left (or was
-    // kicked) in the nether rejoins there, booting the shard if needed.
-    const shard = this.ensureShard(restore ? restorePlayerDimension(restore) : "overworld");
+    // kicked) in the nether rejoins there, booting the shard if needed. One whose
+    // old socket was still open never left: they have no slice, and are standing
+    // in the world that connection was in.
+    const shard = this.ensureShard(restore ? restorePlayerDimension(restore) : (replaced?.dimension ?? "overworld"));
     // First-time joiners take the WORLD's game mode from the ticket (the web
     // app owns that row; this server may have no database). A returning
     // player's slice outranks it inside addPlayer's restore.
@@ -476,7 +507,7 @@ export class Room {
       skinId: claims.skinId,
       role: claims.role,
       dimension: shard.dimension,
-      pendingDimensionSync: false,
+      missedFrame: false,
       sink,
       poseSeq: -1,
       lastPoseTick: this.tickCount,
@@ -504,7 +535,7 @@ export class Room {
         players: this.roster()
       })
     );
-    sink.send(await gzipWorldSync(this.buildWorldSync(shard)));
+    this.sendWorldSync(conn);
     this.broadcast({ t: "playerJoined", player: this.rosterEntry(player, conn) }, claims.sub);
     return true;
   }
@@ -644,15 +675,7 @@ export class Room {
         return;
       }
       case "resync": {
-        // Budgeted like cmd/chat/attack: each resync serializes and gzips the
-        // whole shard diff, and Bun doesn't serialize a socket's concurrent
-        // message handlers — so an unbudgeted spam loop stacks full-world gzips
-        // against the 20 Hz tick every room in the process shares. A couple per
-        // second is plenty for a genuine desync recovery.
-        if (conn.budget.resync >= RESYNC_PER_SECOND) return;
-        conn.budget.resync += 1;
-        conn.sink.send(await gzipWorldSync(this.buildWorldSync(this.shardOf(conn))));
-        conn.shadow = null; // resend the full self-delta next tick
+        this.resync(conn);
         return;
       }
       case "kick": {
@@ -668,6 +691,19 @@ export class Room {
   }
 
   /**
+   * Repairs a replica that may have drifted: the client asked, or missed a frame.
+   * Budgeted like cmd/chat/attack: each one serializes and gzips the whole shard
+   * diff on the 20 Hz tick every room in the process shares, so neither a spam
+   * loop nor a tick that keeps failing may stack them. A couple per second is
+   * plenty for a genuine recovery; past that it waits for the next second.
+   */
+  private resync(conn: ClientConn): void {
+    if (conn.budget.resync >= RESYNC_PER_SECOND) return;
+    conn.budget.resync += 1;
+    this.sendWorldSync(conn);
+  }
+
+  /**
    * Terminal drain: QUIESCE first, then persist. The room must be frozen before
    * its final snapshot — stop the ticker and move every live player to an offline
    * slice — or the ticker keeps advancing and clients keep sending during the DB
@@ -676,15 +712,33 @@ export class Room {
    * live room — but there the room is empty, so there is nothing to quiesce.)
    */
   async shutdown(): Promise<void> {
+    // One more tick decides whether a failure just now was a hiccup, or everyone
+    // here would lose the minute since the last save to it.
+    if (this.failedTicks > 0) this.guardedTick(TICK_SECONDS, () => {});
     this.stop();
     await this.persist();
   }
 
   /** Stops the tick loop and closes every socket — no persist (the caller owns that). */
-  stop(): void {
+  stop(code: number = CLOSE_SERVER_SHUTDOWN, reason = "server restarting"): void {
     this.ticker?.stop();
-    for (const conn of this.clients.values()) conn.sink.close(CLOSE_SERVER_SHUTDOWN, "server restarting");
+    for (const conn of this.clients.values()) conn.sink.close(code, reason);
     for (const playerId of [...this.clients.keys()]) this.leave(playerId);
+  }
+
+  /**
+   * Stops for good without a final save: the simulation is broken, so its state
+   * isn't worth keeping, and refuseWhileFailing sees to that. A store already
+   * under way was composed before that and is left to finish; this resolves once
+   * it has, because until then the database still holds the older world.
+   */
+  async abandon(code: number, reason: string): Promise<void> {
+    const storing = this.storing;
+    try {
+      this.stop(code, reason);
+    } finally {
+      await storing?.catch(() => {}); // whoever asked for it reports it
+    }
   }
 
   /**
@@ -696,13 +750,15 @@ export class Room {
    * that lands. A request made mid-store queues exactly one follow-up (a third
    * would compose the same state again), so the awaited promise always resolves
    * on a store that saw the caller's state. That is what lets shutdown() await
-   * this and be sure the final state is down.
+   * this and be sure the final state is down. Rejects when there was no such
+   * store: the write failed, or ticks are failing (see refuseWhileFailing).
    */
   async persist(): Promise<void> {
     if (this.storing) {
       this.storeAgain = true;
       return this.storing;
     }
+    this.refuseWhileFailing(); // before this counts as a store others can join
     this.storing = (async () => {
       try {
         do {
@@ -716,12 +772,51 @@ export class Room {
     return this.storing;
   }
 
+  /**
+   * Ends every good tick: the interval store, or one refused while ticks failed.
+   *
+   * An OCCUPIED room persists on the interval whatever the dirty flag says. The
+   * flag is set by exactly five things (travel, shard evict, join, leave, and
+   * block-edit events) — while a live session also moves inventory, health,
+   * hunger, effects, XP, statistics, advancements, mobs, containers and
+   * position, none of which mark anything. A crash could therefore drop a long
+   * stretch of progress that involved no block edit. Chasing every mutation site
+   * is a list to keep in sync forever and one omission is a silent loss, so
+   * presence is the trigger and the flag only decides whether an EMPTY room
+   * still owes a write (block edits then everyone left).
+   */
+  private storeIfOwed(): void {
+    if (!this.storeOwed) return;
+    this.storeOwed = false; // handed over; storeOnce owes it again if it is refused
+    if (this.clients.size === 0 && !this.dirtySinceStore) return;
+    // Report, don't drop: occupied rooms persist EVERY interval, so a DB outage
+    // would otherwise emit an unhandled rejection each minute on the shared
+    // process. storeOnce already re-marked the room dirty for the next retry.
+    void this.persist().catch((err) => console.error(`room ${this.worldId} persist failed:`, err));
+  }
+
+  /**
+   * Bars every store from the first tick that throws until one works again: the
+   * state may be half-way through a change, and storing that would replace a
+   * save known to be good. Retiring the room only comes 20 ticks in, long enough
+   * for a queued store or a shutdown to slip through. A refused store is owed,
+   * not dropped: the next good tick makes up for it.
+   */
+  private refuseWhileFailing(): void {
+    if (this.failedTicks === 0) return;
+    this.storeOwed = true;
+    this.dirtySinceStore = true; // someone asked for it, so an empty room owes it too
+    throw new Error("the simulation is failing; keeping the last save");
+  }
+
   /** One store of the full world (every shard's half, live players merged with offline slices). */
   private async storeOnce(): Promise<void> {
+    this.refuseWhileFailing(); // again: a queued store starts long after it was asked for
     const save = this.composeSave();
     for (const [id, saved] of this.offlinePlayers) {
       if (!save.players.some((p) => p.id === id)) save.players.push(saved);
     }
+    this.storeOwed = false;
     // Clear against the snapshot we just took, not against whatever is true when
     // the write returns: a mutation landing mid-write must survive as dirty, or
     // clearing here would swallow it until the next unrelated block edit.
@@ -741,6 +836,9 @@ export class Room {
   private tick(dt: number): void {
     const started = this.now();
     this.tickCount += 1;
+    // Noted before anything can throw: decided at the end of the tick, a failure
+    // on exactly this one would skip the save for another minute.
+    if (this.tickCount % PERSIST_INTERVAL_TICKS === 0) this.storeOwed = true;
     if (this.tickCount % 20 === 0) {
       for (const conn of this.clients.values()) conn.budget = { cmd: 0, chat: 0, attack: 0, resync: 0 };
     }
@@ -782,19 +880,10 @@ export class Room {
         includeProjectiles
       });
     }
-    // Hand travelers between shards AFTER every shard consumed its events —
-    // the handoff's own emissions (playerLeft/playerJoined echoes, the
-    // arrival portal's block writes) broadcast next tick, which is fine: the
-    // traveler receives a full worldSync and everyone else a playerDim now.
-    for (const travel of travels) this.travelPlayer(travel.playerId, travel.from, travel.target, travel.anchor);
-
     // The day clock is world time, owned by the overworld shard.
     const day = this.tickCount % DAY_INTERVAL_TICKS === 0 ? this.overworld.engine.state.dayClock : undefined;
 
     for (const conn of this.clients.values()) {
-      // Mid-swap: the client hasn't received its new dimension's worldSync
-      // yet — a tick frame now would corrupt the replica it still runs.
-      if (conn.pendingDimensionSync) continue;
       const buffered = conn.sink.bufferedAmount();
       if (buffered > BACKPRESSURE_KICK_BYTES) {
         conn.slowStrikes += 1;
@@ -802,12 +891,13 @@ export class Room {
           conn.sink.close(CLOSE_SLOW_CLIENT, "client cannot keep up");
           this.leave(conn.playerId);
         }
+        conn.missedFrame = true;
         continue;
       }
       conn.slowStrikes = 0;
       const shed = buffered > BACKPRESSURE_SOFT_BYTES;
-      const data = perShard.get(conn.dimension);
-      if (!data) continue; // shard born mid-tick (travel); its first step — and this client's first frame — is next tick
+      if (conn.missedFrame && !shed) this.resync(conn);
+      const data = perShard.get(conn.dimension)!; // no one changes shards between the step and here
       const message: TickMessage = {
         t: "tick",
         n: this.tickCount,
@@ -824,6 +914,12 @@ export class Room {
       this.bytesOut += encoded.length;
       conn.sink.send(encoded);
     }
+
+    // Hand travelers between shards once everyone, them included, has this
+    // tick's frame for the world they were in during it. What the handoff itself
+    // changes (the arrival portal's blocks) goes out next tick, and the
+    // traveler's worldSync has it already.
+    for (const travel of travels) this.travelPlayer(travel.playerId, travel.from, travel.target, travel.anchor);
 
     // Pose anchors between commands keep an offline replay's positions aligned.
     if (this.tickCount % POSE_CHECKPOINT_TICKS === 0) {
@@ -847,22 +943,9 @@ export class Room {
         this.broadcastToDimension(shard.dimension, { t: "mobsKeyframe", n: this.tickCount, mobs: this.collectMobPoses(shard, true) });
       }
     }
-    // An OCCUPIED room persists on the interval whatever the dirty flag says.
-    // The flag is set by exactly five things (travel, shard evict, join, leave,
-    // and block-edit events) — while a live session also moves inventory,
-    // health, hunger, effects, XP, statistics, advancements, mobs, containers
-    // and position, none of which mark anything. A crash could therefore drop a
-    // long stretch of progress that involved no block edit. Chasing every
-    // mutation site is a list to keep in sync forever and one omission is a
-    // silent loss, so presence is the trigger and the flag only decides whether
-    // an EMPTY room still owes a write (block edits then everyone left).
-    if (this.tickCount % PERSIST_INTERVAL_TICKS === 0 && (this.clients.size > 0 || this.dirtySinceStore)) {
-      // Report, don't drop: occupied rooms persist EVERY interval, so a DB outage
-      // would otherwise emit an unhandled rejection each minute on the shared
-      // process. storeOnce already re-marked the room dirty for the next retry.
-      void this.persist().catch((err) => console.error(`room ${this.worldId} interval persist failed:`, err));
-    }
     this.sweepNetherShard();
+    this.failedTicks = 0; // everything that can throw is behind us
+    this.storeIfOwed();
     this.slowestTickMs = Math.max(this.slowestTickMs * 0.99, this.now() - started);
   }
 

@@ -6,7 +6,8 @@
  *   normally while online, the cached shell boots the game offline. When the
  *   HTML changes, its /_next/static references are re-precached.
  * - /_next/static/* is cache-first: content-hashed, immutable, trimmed to a
- *   bounded count in insertion order.
+ *   bounded count in insertion order. The page also hands over the game's
+ *   files after preloading them, so one online visit is enough to play offline.
  * - The manifest and icon routes are stale-while-revalidate.
  * - Everything else — /api/*, cross-origin (the game server), non-GET, RSC
  *   payloads, /join/* navigations — is never touched: the classifier's
@@ -26,6 +27,11 @@ const SHELL_EXTRAS = ["/manifest.webmanifest", "/icons/192", "/icons/512", "/ico
 const SHELL_EXTRA_PATHS = new Set([...SHELL_EXTRAS, "/icon", "/apple-icon"]);
 /** Insertion-order cap on cached immutable assets (~a few builds' worth). */
 const MAX_ASSETS = 100;
+
+/** Build output: content-hashed, so a cached copy can never be stale. */
+function isAsset(url, origin) {
+  return url.origin === origin && url.pathname.startsWith("/_next/static/");
+}
 
 /**
  * Decides what the fetch handler does with a request. Pure — unit-tested via
@@ -47,17 +53,18 @@ function classify(request, origin) {
   if (url.searchParams.has("_rsc")) return "bypass";
   if (request.headers.get("RSC") === "1" || request.headers.get("Next-Router-Prefetch") === "1") return "bypass";
   if (request.mode === "navigate") return url.pathname === SHELL_URL ? "navigation" : "bypass";
-  if (url.pathname.startsWith("/_next/static/")) return "asset";
+  if (isAsset(url, origin)) return "asset";
   if (SHELL_EXTRA_PATHS.has(url.pathname)) return "shell-extra";
   return "bypass";
 }
 
 /**
  * Pulls every /_next/static reference (scripts, CSS, font preloads) out of
- * the shell HTML. All play-critical JS is statically imported from "/", so
- * the HTML references the whole offline bundle — except the lazily imported
- * zzfx chunk, which cache-first picks up on the first online audio unlock
- * (missing it degrades to a silent game, never a broken one).
+ * the shell HTML. That is the menu. The game is a separate download the HTML
+ * doesn't mention: the page fetches it when idle and reports what it loaded
+ * (see the "keep-assets" message below). The zzfx chunk is lazier still:
+ * cache-first picks it up on the first online audio unlock (missing it
+ * degrades to a silent game, never a broken one).
  *
  * @param {string} html
  * @returns {string[]}
@@ -68,6 +75,19 @@ function extractShellAssets(html) {
     urls.add(match[1].replace(/&amp;/g, "&"));
   }
   return [...urls];
+}
+
+/**
+ * What a "keep-assets" message may put in the cache: build assets from our own
+ * origin and nothing else, whatever the sender asked for.
+ *
+ * @param {unknown} data
+ * @param {string} origin
+ * @returns {string[]}
+ */
+function assetsToKeep(data, origin) {
+  if (data?.type !== "keep-assets" || !Array.isArray(data.urls)) return [];
+  return data.urls.filter((url) => typeof url === "string" && URL.canParse(url) && isAsset(new URL(url), origin)).slice(0, MAX_ASSETS);
 }
 
 /** Cache.put that treats failure (quota, shutdown) as a skipped optimization. */
@@ -92,17 +112,18 @@ async function trimAssets(cache) {
   }
 }
 
-/** @param {string} html */
-async function precacheAssets(html) {
+/** @param {string[]} urls */
+async function precacheAssets(urls) {
+  if (urls.length === 0) return;
   const cache = await caches.open(ASSET_CACHE);
   await Promise.all(
-    extractShellAssets(html).map(async (url) => {
+    urls.map(async (url) => {
       if (await cache.match(url)) return;
       try {
         const response = await fetch(url);
         if (cacheable(response)) await safePut(cache, url, response);
       } catch {
-        // Offline mid-precache: bounded gap, re-parsed on the next online load.
+        // Offline mid-precache: bounded gap, asked for again on the next online load.
       }
     })
   );
@@ -119,7 +140,7 @@ async function refreshShell(fresh) {
   const html = await fresh.clone().text();
   if (previous && (await previous.text()) === html) return;
   await safePut(cache, SHELL_URL, fresh);
-  await precacheAssets(html);
+  await precacheAssets(extractShellAssets(html));
 }
 
 async function precacheExtras() {
@@ -216,5 +237,9 @@ self.addEventListener("fetch", (event) => {
   else event.respondWith(staleWhileRevalidate(event));
 });
 
+self.addEventListener("message", (event) => {
+  event.waitUntil(precacheAssets(assetsToKeep(event.data, self.location.origin)));
+});
+
 // Test hook: pure helpers, asserted in tests/sw.test.ts without a browser.
-self.__sw = { classify, extractShellAssets, SHELL_EXTRA_PATHS, MAX_ASSETS };
+self.__sw = { assetsToKeep, classify, extractShellAssets, SHELL_EXTRA_PATHS, MAX_ASSETS };

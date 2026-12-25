@@ -37,7 +37,13 @@ envelope, so no protocol bump):
 
 A client regenerates the world from `welcome.seed` (bit-identical since
 worldgen v11 — see [testing.md](testing.md)) and applies `worldSync.changes`;
-the join payload is KBs, not the 37 MB voxel field.
+the join payload is KBs, not the 37 MB voxel field. The diff is complete, so it
+**replaces** the replica's: on a reconnect or `resync`, a changed cell it doesn't
+mention goes back to the generated block, which is how a block removed meanwhile
+disappears. This depends on order: every edit must be in the snapshot or in a
+`tick` sent after it, so the server composes, packs and sends one in a single
+synchronous step. (After a stall it runs several ticks back to back; one that got
+in between would be in neither.)
 
 ## Steady state
 
@@ -107,16 +113,20 @@ Where each player is rides the roster (`RosterEntry.dim`), the recipient's
 own dimension rides `welcome.dimension`, and every `worldSync` is stamped
 with the dimension it describes (a stale resync racing a travel swap is
 ignored). **Travel** is server-initiated: portal dwell runs in the server
-engine, and on travel the server moves the player between its dimension
-engines, then sends the traveler `dim { dimension, tick, dayClock }` followed
-immediately by a fresh gzipped `worldSync` for the target — the client
+engine, and once that tick's frames are out the server moves the player between
+its dimension engines, then sends the traveler `dim { dimension, tick, dayClock }`
+followed immediately by a fresh gzipped `worldSync` for the target — the client
 rebuilds its replica engine and renderer in place, **without dropping the
 socket** (the online analog of single-player's save-and-remount). Everyone
 else gets `playerDim { id, dimension }` (roster tag, toast, and replica
 prune/adopt of that player's avatar).
 
 Backpressure: past 256 KB buffered, a client's `pp`/`mp`/`vp`/`prj` are shed
-(events and `self` still flow); sustained >1 MB is a `4008` kick.
+(events and `self` still flow); past 1 MB it gets no frames at all, and sustained
+that is a `4008` kick. No later frame repeats what a skipped one carried, so a
+client that drains in time is sent a fresh `worldSync` along with its next frame.
+The same goes for everyone in the room after a tick that failed on the server.
+Those count toward the `resync` budget (3/s).
 
 ## Reconnect
 
@@ -130,6 +140,11 @@ same room in place. The server closes the player's _previous_ socket with
 path (a client that's still connected but suspects drift asks for a fresh
 world-sync + keyframe). Fatal closes are not retried; after the ladder is
 exhausted the client shows the disconnect modal.
+
+A rung can also be **refused** before its `welcome`. Only `4001`, `4003` and
+`4006` end the ladder there. `4002` doesn't, although it is fatal to a live
+session: a server draining for a redeploy has no room for anyone, and the next
+rung reaches its replacement. Nor does `4000`, since each rung mints a new ticket.
 
 ## Version bump & rollout
 
@@ -163,8 +178,19 @@ web app and the game server together:
 | 4003 | kicked (owner action, or replaced by a reconnect) | no (fatal)      |
 | 4004 | idle timeout                                      | yes (ladder)    |
 | 4005 | server shutting down (redeploy — reconnect after) | yes (ladder)    |
+| 4006 | world fault: save unreadable, or its ticks fail   | no (fatal)      |
 | 4008 | slow client (sustained backpressure)              | no (fatal)      |
+| 1011 | server error (e.g. the database is unreachable)   | yes (ladder)    |
 | 1006 | abnormal close (network drop)                     | yes (ladder)    |
+
+**`4006` world fault.** The room refuses to host this world rather than host the
+wrong one. Two causes, told apart by the close reason: the stored save exists but
+can't be read (booting without it would be a fresh world whose first interval
+persist replaces the real one), or the room threw on 20 ticks in a row and was
+retired. It is fatal on purpose — an automatic rejoin would reload and re-break
+the world in a loop on the thread every room shares. `4006` arrived without a
+protocol bump: a client that predates it treats it as a dropped connection and
+gives up when the ladder runs out.
 
 ## Trust model
 

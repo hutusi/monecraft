@@ -5,6 +5,7 @@ import ActiveEffects from "@/components/game/ActiveEffects";
 import BossHealthBar from "@/components/game/BossHealthBar";
 import DeathScreen from "@/components/game/DeathScreen";
 import DebugOverlay from "@/components/game/DebugOverlay";
+import GameCrashed from "@/components/game/GameCrashed";
 import GameOverScreen from "@/components/game/GameOverScreen";
 import AdvancementsPanel from "@/components/game/AdvancementsPanel";
 import Hotbar from "@/components/game/Hotbar";
@@ -39,14 +40,18 @@ type MinecraftGameProps = {
   /** Hardcore Game Over: erase the dead world and return to the world list. */
   onDeleteWorld: () => void;
   onReloadWorld: () => void;
+  /** The world is on screen (or an error panel is): the loading screen can go. */
+  onFirstFrame: () => void;
 };
 
-export default function MinecraftGame({ world, profile, initialSave, online, onQuitToWorlds, onDeleteWorld, onReloadWorld }: MinecraftGameProps) {
+export default function MinecraftGame({ world, profile, initialSave, online, onQuitToWorlds, onDeleteWorld, onReloadWorld, onFirstFrame }: MinecraftGameProps) {
   const {
     attachMount,
     attachMinimap,
     locked,
     rendererError,
+    crash,
+    graphicsLost,
     gameMode,
     difficulty,
     hardcore,
@@ -123,11 +128,19 @@ export default function MinecraftGame({ world, profile, initialSave, online, onQ
     touchMode,
     updateTouchSettings,
     unstuckNow
-  } = useMinecraftGame({ world, profile, initialSave, online, onQuitToWorlds, onReloadWorld });
+  } = useMinecraftGame({ world, profile, initialSave, online, onQuitToWorlds, onReloadWorld, onFirstFrame });
 
   useEffect(() => {
     installUiTiles();
   }, []);
+
+  // A game that can't go on leaves the shared world at once, not when the player
+  // gets round to closing the message. Only for good: a remount (dimension
+  // travel) or a lost graphics context keeps the session.
+  const stopped = crash !== null || rendererError !== null;
+  useEffect(() => {
+    if (stopped) online?.dispose();
+  }, [stopped, online]);
 
   // While the advancements overlay is open the live stats keep accruing (play
   // time, distance), but the snapshot only changes on an unlock. Re-render on a
@@ -147,10 +160,17 @@ export default function MinecraftGame({ world, profile, initialSave, online, onQ
           <h2>Could not start the 3D renderer</h2>
           <p>WebGL appears to be unavailable in this browser ({rendererError}).</p>
           <p>Try enabling hardware acceleration or switching browsers, then reload.</p>
+          <button type="button" className="mc-button" onClick={quitToWorlds}>
+            Back to worlds
+          </button>
         </div>
       </div>
     );
   }
+
+  // Unmounts the canvas, and with it the input, the autosave and the renderer:
+  // nothing may keep acting on a game that has stopped.
+  if (crash) return <GameCrashed rewinds={crash.rewinds} onReload={online ? undefined : onReloadWorld} onQuitToWorlds={quitToWorlds} />;
 
   const showClickHint = !locked && !paused && !inventoryOpen && !advancementsOpen && respawnSeconds === 0;
   const showTouchControls =
@@ -199,6 +219,11 @@ export default function MinecraftGame({ world, profile, initialSave, online, onQ
       {online && <ChatPanel session={online} locked={locked} />}
       {online && <ConnectionStatus session={online} onLeave={quitToWorlds} />}
       {online && <RosterPanel session={online} />}
+      {graphicsLost ? (
+        <div className="graphics-notice" role="status">
+          The graphics were interrupted. Restoring…
+        </div>
+      ) : null}
       {saveMessage && !paused ? (
         <div className="hud-toast" role="status">
           {saveMessage}

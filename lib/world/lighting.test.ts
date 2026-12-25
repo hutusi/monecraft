@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, test } from "bun:test";
 import { BlockId, VoxelWorld } from "@/lib/world";
-import { applyEdit, blockLightAt, computeFullLight, emission, isLightBlocker, opacity } from "./lighting";
+import { generateNetherWorld, generateWorld, WORLD_TYPE_IDS } from "@/lib/world";
+import { applyEdit, blockLightAt, computeFullLight, emission, isLightBlocker, MAX_LIGHT, opacity } from "./lighting";
 
 function airWorld(size = 24): VoxelWorld {
   return new VoxelWorld(size, size, size, 1);
@@ -257,5 +258,123 @@ describe("incremental relight (applyEdit)", () => {
       applyEdit(world, light, x, y, z);
       expect(light).toEqual(computeFullLight(world));
     }
+  });
+});
+
+describe("incremental relight among several light sources", () => {
+  // A see-through source stands in light brighter than its own, so taking the
+  // brighter one away looks just like taking away the light it stood in.
+  test.each([
+    ["a redstone torch", BlockId.RedstoneTorch, 7],
+    ["a portal", BlockId.NetherPortal, 11]
+  ])("%s keeps its own light when a brighter one beside it goes", (_name, source, own) => {
+    const world = new VoxelWorld(32, 24, 32, 1);
+    world.light = computeFullLight(world);
+    const put = (x: number, block: BlockId) => {
+      world.set(x, 10, 16, block);
+      applyEdit(world, world.light, x, 10, 16);
+    };
+    put(16, source);
+    put(18, BlockId.Torch);
+    expect(blockLightAt(world.light, world.index(16, 10, 16))).toBe(12); // the torch outshines it
+    put(18, BlockId.Air);
+    expect(blockLightAt(world.light, world.index(16, 10, 16))).toBe(own);
+    expect(world.light).toEqual(computeFullLight(world));
+  });
+
+  test("sources coming and going in any order stays byte-identical to a full rebake", () => {
+    // Few enough that a weak source is often left as the only light around:
+    // among many, the others hide a mistake.
+    const world = new VoxelWorld(32, 20, 20, 1);
+    world.light = computeFullLight(world);
+    let seed = 0x51ed270b;
+    const pick = (n: number) => {
+      seed = (Math.imul(seed, 1103515245) + 12345) >>> 0;
+      return (seed >>> 8) % n;
+    };
+    const palette = [BlockId.Air, BlockId.Air, BlockId.Stone, BlockId.Torch, BlockId.RedstoneTorch, BlockId.NetherPortal];
+    for (let i = 0; i < 200; i += 1) {
+      const x = 8 + 4 * pick(5);
+      world.set(x, 10, 10, palette[pick(palette.length)]);
+      applyEdit(world, world.light, x, 10, 10);
+      expect(world.light).toEqual(computeFullLight(world));
+    }
+  });
+});
+
+/**
+ * The light rules in their plainest form — sunlight down each column, then
+ * spread from every lit cell until nothing changes — with none of the bake's
+ * shortcuts. Slow, and only here to say what the right answer is.
+ */
+function referenceLight(world: VoxelWorld): Uint8Array {
+  const { sizeX, sizeY, sizeZ } = world;
+  const levels = { sky: new Uint8Array(world.blocks.length), block: new Uint8Array(world.blocks.length) };
+  for (let z = 0; z < sizeZ; z += 1) {
+    for (let x = 0; x < sizeX; x += 1) {
+      let sun = MAX_LIGHT;
+      for (let y = sizeY - 1; y >= 0; y -= 1) {
+        sun = Math.max(0, sun - opacity(world.get(x, y, z)));
+        levels.sky[world.index(x, y, z)] = sun;
+        levels.block[world.index(x, y, z)] = emission(world.get(x, y, z));
+      }
+    }
+  }
+  for (const channel of ["sky", "block"] as const) {
+    const level = levels[channel];
+    let frontier: Array<[number, number, number]> = [];
+    for (let y = 0; y < sizeY; y += 1)
+      for (let z = 0; z < sizeZ; z += 1) for (let x = 0; x < sizeX; x += 1) if (level[world.index(x, y, z)] > 1) frontier.push([x, y, z]);
+    while (frontier.length > 0) {
+      const next: Array<[number, number, number]> = [];
+      for (const [x, y, z] of frontier) {
+        if (level[world.index(x, y, z)] <= 1) continue; // level 1 is where light ends
+        for (const [dx, dy, dz] of [
+          [1, 0, 0],
+          [-1, 0, 0],
+          [0, 1, 0],
+          [0, -1, 0],
+          [0, 0, 1],
+          [0, 0, -1]
+        ]) {
+          const [nx, ny, nz] = [x + dx, y + dy, z + dz];
+          if (!world.inBounds(nx, ny, nz) || isLightBlocker(world.get(nx, ny, nz))) continue;
+          const step = channel === "sky" && dy === -1 ? 0 : 1;
+          const reached = level[world.index(x, y, z)] - step - opacity(world.get(nx, ny, nz));
+          if (reached > level[world.index(nx, ny, nz)]) {
+            level[world.index(nx, ny, nz)] = reached;
+            next.push([nx, ny, nz]);
+          }
+        }
+      }
+      frontier = next;
+    }
+  }
+  return levels.sky.map((sky, i) => (sky << 4) | levels.block[i]);
+}
+
+describe("the full bake matches the plain light rules, byte for byte", () => {
+  const check = (world: VoxelWorld) => expect(Buffer.compare(computeFullLight(world), referenceLight(world))).toBe(0);
+  for (const type of WORLD_TYPE_IDS) {
+    test(`generated terrain: ${type}`, () => {
+      for (const seed of [1, 1337, 987654]) {
+        const world = new VoxelWorld(48, 150, 48, seed);
+        generateWorld(world, type);
+        check(world);
+      }
+    }, 60_000);
+  }
+
+  test("the roofed nether, lava seas included", () => {
+    for (const seed of [1, 1337]) {
+      const world = new VoxelWorld(64, 150, 64, seed);
+      generateNetherWorld(world);
+      check(world);
+    }
+  }, 60_000);
+
+  test("a world with nothing in it, and one filled to the ceiling", () => {
+    check(airWorld(8));
+    check(solidWorld(8));
   });
 });

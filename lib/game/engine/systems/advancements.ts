@@ -88,7 +88,8 @@ export function recordEvent(player: PlayerState, event: GameEvent): void {
       if (event.kind === "scorcher") bump(player, "scorcher_killed");
       break;
     // Counted at emit time — before the shell writes the travel save — so the
-    // stat (and any unlock) rides the very save that performs the trip.
+    // stat (and any unlock) rides the very save that performs the trip. A server
+    // room's trips only get here on arrival (GameEngine.recordArrival).
     case "dimensionTravel":
       if (event.target === "nether") bump(player, "nether_entered");
       break;

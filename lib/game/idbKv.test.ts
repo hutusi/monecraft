@@ -46,6 +46,21 @@ describe("idbKv", () => {
     await expect(kv.get("k")).rejects.toThrow("IndexedDB unavailable");
   });
 
+  test("a failed open isn't cached: the next operation tries again", async () => {
+    const real = new IDBFactory();
+    let broken = true;
+    const flaky = {
+      open: (name: string, version: number) => {
+        if (broken) throw new Error("disk pressure");
+        return real.open(name, version);
+      }
+    } as unknown as IDBFactory;
+    const kv = createIdbKv("test-db", "test-store", flaky);
+    expect(await kv.ready()).toBe(false);
+    broken = false;
+    expect(await kv.ready()).toBe(true);
+  });
+
   test("ready() is false when no factory exists at all", async () => {
     // bun test has no global indexedDB (happy-dom does not provide one), so
     // the no-injection path exercises the missing-global branch.

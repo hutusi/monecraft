@@ -130,13 +130,13 @@ curl https://monecraft-server.fly.dev/health   # → {"ok":true,"rooms":0}
 Import the repo in the Vercel dashboard (or `vercel --prod` from the repo root),
 then set these environment variables (see `.env.example` for the full list):
 
-| Variable                      | Value                                                   |
-| ----------------------------- | ------------------------------------------------------- |
-| `DATABASE_URL`                | the **same** Neon string as the game server             |
-| `BETTER_AUTH_SECRET`          | your `openssl rand` output                              |
-| `BETTER_AUTH_URL`             | the deployed origin, e.g. `https://mc.ainaive.com`      |
-| `GAME_TICKET_SECRET`          | the **same** shared secret as the game server           |
-| `NEXT_PUBLIC_GAME_SERVER_URL` | `wss://monecraft-server.fly.dev` (note **wss**, not ws) |
+| Variable                      | Value                                                                                                             |
+| ----------------------------- | ----------------------------------------------------------------------------------------------------------------- |
+| `DATABASE_URL`                | the **same** Neon string as the game server                                                                       |
+| `BETTER_AUTH_SECRET`          | your `openssl rand` output                                                                                        |
+| `BETTER_AUTH_URL`             | the deployed origin, e.g. `https://mc.ainaive.com` (also the base of link-preview image URLs, read at build time) |
+| `GAME_TICKET_SECRET`          | the **same** shared secret as the game server                                                                     |
+| `NEXT_PUBLIC_GAME_SERVER_URL` | `wss://monecraft-server.fly.dev` (note **wss**, not ws)                                                           |
 
 `next build` won't _fail_ on a missing var (the auth mount and DB connection are
 both lazy — a missing server-side var surfaces at runtime instead). But

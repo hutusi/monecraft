@@ -665,3 +665,20 @@
   flex-direction: column;
   gap: 16px;
 }
+
+/* Shown while the browser has taken the WebGL context away; above the pause menu that opens with it. */
+.graphics-notice {
+  position: absolute;
+  top: calc(var(--safe-t) + 16px);
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 61;
+  max-width: 92vw;
+  padding: 8px 14px;
+  background: rgba(16, 16, 16, 0.85);
+  outline: 2px solid rgba(0, 0, 0, 0.55);
+  color: var(--mc-text-light);
+  font-size: 14px;
+  text-align: center;
+  text-shadow: var(--mc-text-shadow);
+}

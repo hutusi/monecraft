@@ -27,6 +27,7 @@ import {
   CLOSE_PROTOCOL_MISMATCH,
   CLOSE_ROOM_FULL,
   CLOSE_SLOW_CLIENT,
+  CLOSE_WORLD_FAULT,
   PROTOCOL_VERSION,
   RECONNECT_DELAYS_MS,
   type MobPose,
@@ -84,7 +85,25 @@ export type NetworkSessionOptions = {
 };
 
 /** Closes we don't retry: the door said no, or we'd just be kicked again. */
-const FATAL_CLOSES = new Set<number>([CLOSE_BAD_TICKET, CLOSE_PROTOCOL_MISMATCH, CLOSE_ROOM_FULL, CLOSE_KICKED, CLOSE_SLOW_CLIENT]);
+const FATAL_CLOSES = new Set<number>([CLOSE_BAD_TICKET, CLOSE_PROTOCOL_MISMATCH, CLOSE_ROOM_FULL, CLOSE_KICKED, CLOSE_WORLD_FAULT, CLOSE_SLOW_CLIENT]);
+
+/**
+ * The refusals that end a reconnect. Fewer than FATAL_CLOSES, because the ladder
+ * exists for a server on its way out or back: one that is draining for a deploy
+ * answers "no room available" to everyone, and the next rung reaches its
+ * replacement. A bad ticket is retried too, since every rung mints a new one.
+ */
+const FATAL_REFUSALS = new Set<number>([CLOSE_PROTOCOL_MISMATCH, CLOSE_KICKED, CLOSE_WORLD_FAULT]);
+
+/** The server closed the socket instead of welcoming it. */
+class RefusedError extends Error {
+  constructor(
+    readonly code: number,
+    readonly reason: string
+  ) {
+    super(`refused: ${code} ${reason}`);
+  }
+}
 
 /** Commands that never leave the client: pure presentation on the replica. */
 const LOCAL_COMMANDS = new Set<Command["type"]>(["toggleInventory", "toggleAdvancements", "toggleDebug", "toggleCameraView", "pause", "resume"]);
@@ -283,7 +302,7 @@ export async function connectNetworkSession(
       }, HANDSHAKE_TIMEOUT_MS);
       socket.onopen = () => socket.send(encodeClientMessage({ t: "hello", ticket: currentTicket, protocol: PROTOCOL_VERSION }));
       socket.onerror = () => reject(new Error("connection failed"));
-      socket.onclose = (event) => reject(new Error(`refused: ${event.code} ${event.reason}`));
+      socket.onclose = (event) => reject(new RefusedError(event.code, event.reason));
       socket.onmessage = (event) => {
         const message = decodeServerFrame(event.data);
         if (message?.t === "welcome") {
@@ -451,7 +470,6 @@ export async function connectNetworkSession(
     // diff it carries is truth, not an echo to suppress).
     ledger.clear();
     state.blockChanges.applySavedChanges(sync.changes);
-    state.worldMeshDirty = true;
     state.dayClock = sync.dayClock;
     serverTickTimeMs = sync.tick * TICK_SECONDS * 1000;
     state.containers.clear();
@@ -636,7 +654,6 @@ export async function connectNetworkSession(
       if (state.world.get(x, y, z) !== block) state.blockChanges.set(x, y, z, block as never); // relights locally too
     }
     state.blockChanges.drainEditsDetailed(); // server writes must never register as predictions
-    if (blocks.length > 0) state.worldMeshDirty = true;
   };
 
   // ── inbound frame processing (latency-shifted) ──────────────────────────────
@@ -879,8 +896,10 @@ export async function connectNetworkSession(
       applyRoster(resumed.players);
       reconnectAttempt = 0;
       setStatus("syncing");
-    } catch {
-      scheduleReconnect();
+    } catch (error) {
+      if (disposed) return;
+      if (error instanceof RefusedError && FATAL_REFUSALS.has(error.code)) setStatus("closed", `${error.code} ${error.reason}`);
+      else scheduleReconnect();
     }
   }
 
@@ -984,7 +1003,6 @@ export async function connectNetworkSession(
             state.blockChanges.set(x, y, z, edit.prev as never);
           }
           state.blockChanges.drainEditsDetailed();
-          state.worldMeshDirty = true;
         }
       }
       // Expired predictions: the server neither confirmed nor overrode in
@@ -998,7 +1016,6 @@ export async function connectNetworkSession(
         }
         if (prediction.refund) refundToInventory(prediction.refund);
         state.blockChanges.drainEditsDetailed(); // reverts aren't predictions either
-        state.worldMeshDirty = true;
       }
       const open = socketOpen;
       // Pose stream at tick rate — but NOT while a travel swap awaits its
@@ -1056,6 +1073,7 @@ export async function connectNetworkSession(
     },
 
     dispose() {
+      if (disposed) return; // a crashed game, then its screen, both end it
       disposed = true;
       if (reconnectTimer) clearTimeout(reconnectTimer);
       sendLine.clear();

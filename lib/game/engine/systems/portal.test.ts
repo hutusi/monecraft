@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import * as THREE from "three";
 import { EYE_HEIGHT } from "@/lib/game/config";
-import { BlockId, VoxelWorld } from "@/lib/world";
+import { BlockId, computeFullLight, VoxelWorld } from "@/lib/world";
 import { createBlockChangeTracker } from "@/lib/game/engine/blockChanges";
 import { createPlayerTimers, type GameEvent, type GameState, type PlayerState } from "@/lib/game/engine/state";
 import { clearAttachedPortal, ensureArrivalPortal, findPortalFrame, fillPortalFrame, tickPortalDwell, tryIgnitePortal } from "@/lib/game/engine/systems/portal";
@@ -37,6 +37,7 @@ function makeWorld(): VoxelWorld {
 }
 
 function makeState(world: VoxelWorld, slots: InventorySlot[], playerPos: THREE.Vector3): { state: GameState; player: PlayerState; events: GameEvent[] } {
+  world.light = computeFullLight(world); // as at boot — edits only patch a baked field
   const player = {
     id: "local",
     position: playerPos,
@@ -53,8 +54,7 @@ function makeState(world: VoxelWorld, slots: InventorySlot[], playerPos: THREE.V
     world,
     dimension: "overworld",
     blockChanges: createBlockChangeTracker(world),
-    players: new Map([["local", player]]),
-    worldMeshDirty: false
+    players: new Map([["local", player]])
   } as unknown as GameState;
   return { state, player, events };
 }
@@ -231,9 +231,8 @@ describe("clearAttachedPortal", () => {
   test("is a cheap no-op when no portal touches the broken block", () => {
     const world = makeWorld();
     const { state } = makeState(world, [], new THREE.Vector3(8.5, FLOOR_Y + 1, 12.5));
-    state.worldMeshDirty = false;
     clearAttachedPortal(state, 5, FLOOR_Y, 5);
-    expect(state.worldMeshDirty).toBe(false);
+    expect(state.blockChanges.drainEdits()).toEqual([]);
   });
 });
 

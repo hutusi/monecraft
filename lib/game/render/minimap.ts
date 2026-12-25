@@ -1,15 +1,15 @@
+import { CHUNK_SIZE, type VoxelWorld } from "@/lib/world";
 import type { GameState } from "@/lib/game/engine/state";
 import { columnColor } from "./minimapColors";
 
 /**
  * Top-right minimap: a north-up, top-down view of the columns around the
- * player, rebuilt only when the player crosses a sampling-grid boundary or
- * the world mesh is dirty (block edits). Synced from the rAF loop BEFORE the
- * renderer, which clears worldMeshDirty — this module only reads the flag.
+ * player. The world is painted once, chunk by chunk as each first comes into
+ * view, onto a canvas with one pixel per column; a chunk is painted again only
+ * when its revision moves (block edits). Panning is just a different crop.
  */
 
-const SAMPLE_SIZE = 128; // columns sampled per side
-const SAMPLE_GRID = 16; // rebuild when the player crosses this boundary
+const SAMPLE_SIZE = 128; // columns shown per side
 const SYNC_INTERVAL_MS = 100;
 const CANVAS_CSS_SIZE = 144;
 
@@ -28,41 +28,54 @@ export function createMinimapRenderer(container: HTMLElement): MinimapRenderer |
   const ctx = canvas.getContext("2d");
 
   const base = document.createElement("canvas");
-  base.width = SAMPLE_SIZE;
-  base.height = SAMPLE_SIZE;
   const baseCtx = base.getContext("2d");
 
   if (!ctx || !baseCtx) return null;
   container.appendChild(canvas);
 
-  let lastSync = 0;
-  let baseOriginX = Number.NaN; // world coords of the base canvas's top-left column
-  let baseOriginZ = Number.NaN;
-  let baseBuilt = false;
+  let lastSync = Number.NEGATIVE_INFINITY;
+  let painted: VoxelWorld | null = null;
+  /** The revision each chunk was painted at; absent = not painted yet. */
+  const revisions = new Map<number, number>();
 
-  const rebuildBase = (state: GameState, originX: number, originZ: number) => {
-    const { world } = state;
-    const image = baseCtx.createImageData(SAMPLE_SIZE, SAMPLE_SIZE);
-    for (let pz = 0; pz < SAMPLE_SIZE; pz += 1) {
-      for (let px = 0; px < SAMPLE_SIZE; px += 1) {
-        const wx = originX + px;
-        const wz = originZ + pz;
-        const i = (pz * SAMPLE_SIZE + px) * 4;
-        if (wx < 0 || wz < 0 || wx >= world.sizeX || wz >= world.sizeZ) {
-          image.data[i + 3] = 0; // outside the world: transparent
-          continue;
-        }
-        const [r, g, b] = columnColor(world, wx, wz, state.dimension === "nether");
+  const paintChunk = (world: VoxelWorld, chunkX: number, chunkZ: number, roofed: boolean) => {
+    const originX = chunkX * CHUNK_SIZE;
+    const originZ = chunkZ * CHUNK_SIZE;
+    const image = baseCtx.createImageData(CHUNK_SIZE, CHUNK_SIZE);
+    for (let pz = 0; pz < CHUNK_SIZE; pz += 1) {
+      for (let px = 0; px < CHUNK_SIZE; px += 1) {
+        if (originX + px >= world.sizeX || originZ + pz >= world.sizeZ) continue; // outside the world: transparent
+        const i = (pz * CHUNK_SIZE + px) * 4;
+        const [r, g, b] = columnColor(world, originX + px, originZ + pz, roofed);
         image.data[i] = r;
         image.data[i + 1] = g;
         image.data[i + 2] = b;
         image.data[i + 3] = 255;
       }
     }
-    baseCtx.putImageData(image, 0, 0);
-    baseOriginX = originX;
-    baseOriginZ = originZ;
-    baseBuilt = true;
+    baseCtx.putImageData(image, originX, originZ);
+  };
+
+  const paintView = (state: GameState, left: number, top: number) => {
+    const { world } = state;
+    if (world !== painted) {
+      painted = world;
+      revisions.clear();
+      base.width = world.sizeX; // also clears it
+      base.height = world.sizeZ;
+    }
+    const { countX, countZ } = world.chunks;
+    const toX = Math.min(countX - 1, Math.floor((left + SAMPLE_SIZE) / CHUNK_SIZE));
+    const toZ = Math.min(countZ - 1, Math.floor((top + SAMPLE_SIZE) / CHUNK_SIZE));
+    for (let chunkZ = Math.max(0, Math.floor(top / CHUNK_SIZE)); chunkZ <= toZ; chunkZ += 1) {
+      for (let chunkX = Math.max(0, Math.floor(left / CHUNK_SIZE)); chunkX <= toX; chunkX += 1) {
+        const key = chunkX + chunkZ * countX;
+        const revision = world.chunks.at(chunkX, chunkZ);
+        if (revisions.get(key) === revision) continue;
+        paintChunk(world, chunkX, chunkZ, state.dimension === "nether");
+        revisions.set(key, revision);
+      }
+    }
   };
 
   return {
@@ -72,21 +85,13 @@ export function createMinimapRenderer(container: HTMLElement): MinimapRenderer |
 
       const px = state.player.position.x;
       const pz = state.player.position.z;
-      // Snap the sampled window to a coarse grid so walking does not rebuild
-      // every frame; the blit below pans smoothly inside the window.
-      const originX = Math.floor(px / SAMPLE_GRID) * SAMPLE_GRID - SAMPLE_SIZE / 2 + SAMPLE_GRID / 2;
-      const originZ = Math.floor(pz / SAMPLE_GRID) * SAMPLE_GRID - SAMPLE_SIZE / 2 + SAMPLE_GRID / 2;
-      if (!baseBuilt || originX !== baseOriginX || originZ !== baseOriginZ || state.worldMeshDirty) {
-        rebuildBase(state, originX, originZ);
-      }
+      const left = px - SAMPLE_SIZE / 2;
+      const top = pz - SAMPLE_SIZE / 2;
+      paintView(state, left, top);
 
       ctx.clearRect(0, 0, SAMPLE_SIZE, SAMPLE_SIZE);
       ctx.imageSmoothingEnabled = false;
-      // Center the view on the player by offsetting the base by the player's
-      // position inside the sampled window.
-      const offsetX = px - baseOriginX - SAMPLE_SIZE / 2;
-      const offsetZ = pz - baseOriginZ - SAMPLE_SIZE / 2;
-      ctx.drawImage(base, -offsetX, -offsetZ);
+      ctx.drawImage(base, -left, -top);
 
       // Red X markers for unlooted buried treasure while a treasure map is held.
       if (state.inventory[state.selectedSlot]?.id === "treasure_map") {

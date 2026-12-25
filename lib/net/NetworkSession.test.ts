@@ -114,7 +114,7 @@ function socketFactory(welcome: WelcomeMessage = WELCOME) {
 }
 
 async function pushWorldSync(socket: FakeSocket, sync: WorldSync): Promise<void> {
-  const gz = await gzipWorldSync(sync);
+  const gz = gzipWorldSync(sync);
   socket.emit(gz.buffer.slice(gz.byteOffset, gz.byteOffset + gz.byteLength));
   await Promise.resolve(); // let the async gunzip settle
   await Promise.resolve();
@@ -170,7 +170,7 @@ describe("connectNetworkSession", () => {
     // Emit both back-to-back, NO awaits between: the worldSync's gunzip is still
     // pending when the tick arrives. The tick is the later frame, so its block
     // must be the one that survives.
-    const gz = await gzipWorldSync(worldSync(WELCOME.players, { changes: [[idx, BlockId.Stone]] }));
+    const gz = gzipWorldSync(worldSync(WELCOME.players, { changes: [[idx, BlockId.Stone]] }));
     instances[0].emit(gz.buffer.slice(gz.byteOffset, gz.byteOffset + gz.byteLength));
     instances[0].emit(JSON.stringify({ t: "tick", n: 102, ev: [], pp: [], mp: [], blocks: [[idx, BlockId.Dirt]] }));
 
@@ -397,6 +397,58 @@ describe("connectNetworkSession", () => {
     session.dispose();
   }, 10000);
 
+  test("a block removed while disconnected is gone after the reconnect", async () => {
+    const { make, instances } = socketFactory();
+    const reconnect = async (): Promise<JoinGrant | null> => ({ url: "ws://game", ticket: "ticket-2" });
+    const session = await connectNetworkSession("ws://game", "ticket-1", {}, { makeSocket: make, reconnect, worldSize: SMALL });
+    const { world } = session.engine.state;
+    await pushWorldSync(instances[0], worldSync(WELCOME.players, { changes: [[world.index(8, 50, 8), BlockId.Torch]] }));
+    expect(world.get(8, 50, 8)).toBe(BlockId.Torch);
+
+    instances[0].emitClose(1006);
+    await new Promise((resolve) => setTimeout(resolve, 1100));
+    await pushWorldSync(instances[1], worldSync(WELCOME.players)); // someone took it down meanwhile
+    expect(world.get(8, 50, 8)).toBe(BlockId.Air);
+    session.dispose();
+  }, 10000);
+
+  /** Drops a session, then has the server refuse the reconnect's handshake with `code`. */
+  async function refusedWhileReconnecting(code: number, reason: string) {
+    const { make, instances } = socketFactory();
+    const refusing = (url: string) => {
+      const socket = make(url);
+      if (instances.length > 1) instances.at(-1)!.send = () => instances.at(-1)!.emitClose(code, reason);
+      return socket;
+    };
+    const details: Array<string | undefined> = [];
+    const session = await connectNetworkSession(
+      "ws://game",
+      "ticket-1",
+      { onStatus: (_status, detail) => void details.push(detail) },
+      { makeSocket: refusing, reconnect: async () => ({ url: "ws://game", ticket: "ticket-2" }), worldSize: SMALL }
+    );
+    await pushWorldSync(instances[0], worldSync(WELCOME.players));
+    instances[0].emitClose(1006);
+    await new Promise((resolve) => setTimeout(resolve, 1100));
+    expect(instances.length).toBe(2);
+    return { session, detail: details.at(-1) };
+  }
+
+  test("a reconnect refused for good stops there and says why", async () => {
+    const { session, detail } = await refusedWhileReconnecting(4006, "this world's save can't be read");
+    expect(session.status()).toBe("closed");
+    expect(detail).toBe("4006 this world's save can't be read");
+    session.dispose();
+  }, 10000);
+
+  // A server draining for a deploy answers "no room available" to everyone; the
+  // next rung reaches its replacement.
+  test("a reconnect that finds no room keeps trying", async () => {
+    const { session } = await refusedWhileReconnecting(4002, "no room available");
+    expect(session.status()).toBe("reconnecting");
+    session.dispose();
+  }, 10000);
+
   // Browsers fire error THEN close for an abnormal drop. Both used to call the
   // close handler, so a single failure burned two rungs of the ladder, minted
   // two tickets, and raced two handshakes.
@@ -516,7 +568,7 @@ describe("connectNetworkSession", () => {
 
     // Emit a binary worldSync WITHOUT awaiting — its gunzip is now in flight —
     // then drop the socket, which bumps the generation and starts a reconnect.
-    const gz = await gzipWorldSync(worldSync(WELCOME.players, { changes: [[idx, newBlock]] }));
+    const gz = gzipWorldSync(worldSync(WELCOME.players, { changes: [[idx, newBlock]] }));
     instances[0].emit(gz.buffer.slice(gz.byteOffset, gz.byteOffset + gz.byteLength));
     instances[0].emitClose(1006, "drop"); // generation++ → the in-flight frame is now stale
 

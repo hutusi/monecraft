@@ -34,8 +34,8 @@ export function createIdbKv(dbName: string, storeName: string, factory?: IDBFact
     return typeof indexedDB === "undefined" ? null : indexedDB;
   };
 
-  const connect = (): Promise<IDBDatabase | null> => {
-    connection ??= new Promise((resolve) => {
+  const open = (): Promise<IDBDatabase | null> =>
+    new Promise((resolve) => {
       const idb = resolveFactory();
       if (!idb) return resolve(null);
       try {
@@ -58,7 +58,17 @@ export function createIdbKv(dbName: string, storeName: string, factory?: IDBFact
         resolve(null); // e.g. privacy modes that throw from open() itself
       }
     });
-    return connection;
+
+  const connect = (): Promise<IDBDatabase | null> => {
+    if (connection) return connection;
+    const attempt = open();
+    connection = attempt;
+    // A failed open is not cached: a transient one (disk pressure, a profile
+    // mid-repair) must be retryable without a page reload.
+    void attempt.then((db) => {
+      if (!db && connection === attempt) connection = null;
+    });
+    return attempt;
   };
 
   /** Runs one request in its own transaction, resolving on commit (not request success). */

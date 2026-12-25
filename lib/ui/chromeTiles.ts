@@ -1,4 +1,4 @@
-import { BLOCK_COLORS, BlockId } from "@/lib/world";
+import { BLOCK_COLORS, BlockId } from "@/lib/world/blocks";
 import { SPRITE_SIZE } from "./spritePixels";
 
 /**

@@ -34,6 +34,8 @@ export const CLOSE_ROOM_FULL = 4002;
 export const CLOSE_KICKED = 4003;
 export const CLOSE_IDLE_TIMEOUT = 4004;
 export const CLOSE_SERVER_SHUTDOWN = 4005;
+/** This world can't be hosted: its stored save is unreadable, or its simulation keeps failing. */
+export const CLOSE_WORLD_FAULT = 4006;
 export const CLOSE_SLOW_CLIENT = 4008;
 
 /** Max players per room (the v1 co-op scale the whole design assumes). */

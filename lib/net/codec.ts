@@ -50,13 +50,16 @@ export function decodeServerFrame(data: unknown): ServerMessage | null {
 type BunGlobal = { gzipSync(data: Uint8Array): Uint8Array; gunzipSync(data: Uint8Array): Uint8Array };
 const bunZlib = (): BunGlobal | null => (typeof Bun !== "undefined" ? (Bun as unknown as BunGlobal) : null);
 
-/** Gzips the world-sync payload into the one binary frame of the protocol. */
-export async function gzipWorldSync(sync: WorldSync): Promise<Uint8Array> {
-  const json = new TextEncoder().encode(JSON.stringify(sync));
+/**
+ * Gzips the world-sync payload into the one binary frame of the protocol. Only
+ * the server (Bun) sends one, and synchronously on purpose: a promise between
+ * snapshot and send lets ticks in between, whose edits the client would then
+ * either miss or have undone by the older snapshot.
+ */
+export function gzipWorldSync(sync: WorldSync): Uint8Array {
   const bun = bunZlib();
-  if (bun) return bun.gzipSync(json);
-  const stream = new Blob([json]).stream().pipeThrough(new CompressionStream("gzip"));
-  return new Uint8Array(await new Response(stream).arrayBuffer());
+  if (!bun) throw new Error("world syncs are packed by the game server only");
+  return bun.gzipSync(new TextEncoder().encode(JSON.stringify(sync)));
 }
 
 /** Reverses gzipWorldSync. Null for garbage (a client should resync, not crash). */

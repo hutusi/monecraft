@@ -358,7 +358,7 @@ export class GameEngine {
     // Only the renderer's mesher reads it, so a headless engine (a server room)
     // skips both the full-world BFS bake and the ~39 MB allocation — that
     // saving is what lets a room hold an engine per dimension on the same VM.
-    world.light = this.headless ? new Uint8Array(0) : computeFullLight(world);
+    if (!this.headless) world.light = computeFullLight(world);
 
     const firstSpawn =
       dimension === "nether"
@@ -450,7 +450,6 @@ export class GameEngine {
       weather: { kind: "clear", intensity: 0 },
       sleepTimer: 0,
       timers: createWorldTimers(),
-      worldMeshDirty: true,
       victory: false,
       raid: null,
       redstone: createRedstoneState()
@@ -1368,9 +1367,7 @@ export class GameEngine {
    * and latches their dwell.
    */
   ensureArrival(anchor: { x: number; y: number; z: number }): { x: number; y: number; z: number } {
-    const pos = ensureArrivalPortal(this.state.world, this.state.blockChanges, this.surfaceYAt, anchor);
-    this.state.worldMeshDirty = true;
-    return pos;
+    return ensureArrivalPortal(this.state.world, this.state.blockChanges, this.surfaceYAt, anchor);
   }
 
   /**
@@ -1463,8 +1460,16 @@ export class GameEngine {
     // but guard against recursion (observing an unlock re-enters emit), and skip
     // it on a replica: the server owns progression and streams each player's
     // advancements/stats back via the SelfDelta.
-    if (event.type !== "advancementUnlocked" && !this.replica) this.observeProgress(event, actorId);
+    // A room's portal trip counts on arrival instead (recordArrival): here it is
+    // only a request, and the handoff can still fail.
+    const requested = event.type === "dimensionTravel" && this.authority === "server";
+    if (event.type !== "advancementUnlocked" && !requested && !this.replica) this.observeProgress(event, actorId);
   };
+
+  /** A server room has seated a traveler here: the trip counts now, and any unlock is announced in this world. */
+  recordArrival(playerId: PlayerId, anchor: { x: number; y: number; z: number }): void {
+    this.observeProgress({ type: "dimensionTravel", target: this.state.dimension, anchor }, playerId);
+  }
 
   /**
    * Folds a gameplay event into the acting player's statistics counters, then
@@ -1790,7 +1795,6 @@ export class GameEngine {
     player.position.set(safe.x, safe.y, safe.z);
     player.velocity.set(0, 0, 0);
     player.onGround = false;
-    state.worldMeshDirty = true;
   }
 
   private respawn(player: PlayerState): void {
@@ -1813,7 +1817,6 @@ export class GameEngine {
     resetMining(player);
     state.thrownSpears = [];
     player.fishing = null;
-    state.worldMeshDirty = true;
     this.events.push({ type: "respawned" });
   }
 

@@ -30,6 +30,8 @@ import {
   readContainers,
   readLootedChests,
   readSave,
+  readSaveValue,
+  readStoredSave,
   restoreMobs,
   serializeMobs,
   restoreDayClock,
@@ -1004,6 +1006,24 @@ describe("parseSave on decoded objects", () => {
       });
       expect(parsed!.dimensions).toEqual({ nether: { changes: [[1, 2]], lootedChests: [4] } });
     });
+  });
+});
+
+describe("readSaveValue / readStoredSave", () => {
+  const current = { version: 18, seed: 7, changes: [], players: [] };
+
+  test("says why a value couldn't be read: from the future, or damaged", () => {
+    expect(readSaveValue(current)).toMatchObject({ ok: true, save: { seed: 7 } });
+    expect(readSaveValue({ ...current, version: 19 })).toEqual({ ok: false, reason: "newer" });
+    for (const junk of [null, 5, "x", {}, { ...current, players: 3 }, { ...current, version: "19" }]) {
+      expect(readSaveValue(junk)).toEqual({ ok: false, reason: "corrupt" });
+    }
+  });
+
+  test("only an absent key is null", () => {
+    const storage = memoryStorage({ s: "{oops" });
+    expect(readStoredSave("s", storage)).toEqual({ ok: false, reason: "corrupt" });
+    expect(readStoredSave("other", storage)).toBeNull();
   });
 });
 

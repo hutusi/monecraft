@@ -540,7 +540,8 @@ describe("meshing", () => {
     "geometry for a generated region is byte-identical",
     () => {
       const world = makeWorld(128, 150, 128, 1337);
-      const geometry = buildGeometryRegion(world, 0, 127, 0, 127);
+      // Expanded from its index, so the digest covers which triangles are drawn.
+      const geometry = buildGeometryRegion(world, 0, 127, 0, 127).toNonIndexed();
       const positions = geometry.getAttribute("position");
       expect(positions.count).toBe(1319712);
       expect(hashBytes(new Uint8Array((positions.array as Float32Array).buffer))).toBe("c3b761dcf72419627068b090c78bc0357eeb06eacee35c1af77809356b70aefb");
@@ -552,7 +553,7 @@ describe("meshing", () => {
     const world = new VoxelWorld(8, 8, 8, 1);
     world.set(3, 3, 3, BlockId.Stone);
     const geometry = buildGeometryRegion(world, 0, 7, 0, 7);
-    expect(geometry.getAttribute("position").count).toBe(36);
+    expect(geometry.index!.count).toBe(36);
   });
 
   test("two adjacent solid blocks cull their shared faces", () => {
@@ -560,7 +561,7 @@ describe("meshing", () => {
     world.set(3, 3, 3, BlockId.Stone);
     world.set(4, 3, 3, BlockId.Stone);
     const geometry = buildGeometryRegion(world, 0, 7, 0, 7);
-    expect(geometry.getAttribute("position").count).toBe(60); // 10 faces, not 12
+    expect(geometry.index!.count).toBe(60); // 10 faces, not 12
   });
 
   test("water-to-water faces are skipped, water-to-air faces are rendered", () => {
@@ -568,7 +569,7 @@ describe("meshing", () => {
     world.set(3, 3, 3, BlockId.Water);
     world.set(4, 3, 3, BlockId.Water);
     const geometry = buildGeometryRegion(world, 0, 7, 0, 7);
-    expect(geometry.getAttribute("position").count).toBe(60); // 5 air-facing faces each
+    expect(geometry.index!.count).toBe(60); // 5 air-facing faces each
   });
 
   test("the water/solid boundary renders faces on both sides", () => {
@@ -576,7 +577,7 @@ describe("meshing", () => {
     world.set(3, 3, 3, BlockId.Stone);
     world.set(4, 3, 3, BlockId.Water);
     const geometry = buildGeometryRegion(world, 0, 7, 0, 7);
-    expect(geometry.getAttribute("position").count).toBe(72); // all 6 faces of each
+    expect(geometry.index!.count).toBe(72); // all 6 faces of each
   });
 
   test("glass is split into a clear layer and keeps adjacent opaque faces visible", () => {
@@ -586,8 +587,8 @@ describe("meshing", () => {
     world.set(5, 3, 3, BlockId.Glass);
     const geometry = buildGeometryLayersRegion(world, 0, 7, 0, 7);
 
-    expect(geometry.opaque.getAttribute("position").count).toBe(36);
-    expect(geometry.glass.getAttribute("position").count).toBe(60);
+    expect(geometry.opaque.index!.count).toBe(36);
+    expect(geometry.glass.index!.count).toBe(60);
   });
 
   test("a two-block door meshes as two thin cuboids", () => {
@@ -595,8 +596,7 @@ describe("meshing", () => {
     world.set(3, 3, 3, BlockId.DoorNorthLower);
     world.set(3, 4, 3, BlockId.DoorNorthUpper);
     const geometry = buildGeometryRegion(world, 0, 7, 0, 7);
-    const positions = geometry.getAttribute("position");
-    expect(positions.count).toBe(72);
+    expect(geometry.index!.count).toBe(72);
     expect(geometry.boundingBox).toBeNull();
     geometry.computeBoundingBox();
     expect(geometry.boundingBox!.min.z).toBeCloseTo(3.40625);
@@ -610,7 +610,7 @@ describe("meshing", () => {
     world.light = computeFullLight(world);
     const geometry = buildGeometryRegion(world, 0, 7, 0, 7);
     const aLight = geometry.getAttribute("aLight");
-    expect(aLight.itemSize).toBe(2);
+    expect(aLight.itemSize).toBe(4); // (sky, block) padded to the 4-byte stride GPUs want
     expect(aLight.count).toBe(geometry.getAttribute("position").count);
     // Every visible face of the lone block opens into open-sky air, so its
     // skyExposure (aLight.x) is lit, and nothing emits block light (aLight.y = 0).

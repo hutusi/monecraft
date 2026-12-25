@@ -20,8 +20,7 @@ function makeState(): GameState {
     blockChanges,
     player: { position: new THREE.Vector3(8, 6, 8), velocity: new THREE.Vector3(), yaw: 0, pitch: 0, onGround: true },
     players: new Map([["local", { position: new THREE.Vector3(8, 6, 8) }]]),
-    timers: createTimers(),
-    worldMeshDirty: false
+    timers: createTimers()
   } as unknown as GameState;
 }
 
@@ -43,7 +42,6 @@ describe("random block ticks", () => {
     // the crop climbs 0 -> 1 -> 2 -> 3 and then stops (mature has no handler).
     tickRandomBlocks(state, RANDOM_TICK_INTERVAL_SECONDS, scriptedRng(0));
     expect(state.world.get(8, 5, 8)).toBe(BlockId.WheatStage3);
-    expect(state.worldMeshDirty).toBe(true);
   });
 
   test("does nothing before the tick interval elapses", () => {
@@ -82,7 +80,6 @@ describe("random block ticks", () => {
     expect(state.world.get(8, 6, 8)).toBe(BlockId.Wood);
     expect(state.world.get(8, 9, 8)).toBe(BlockId.Leaves); // canopy above the trunk
     expect(state.world.get(8, 4, 8)).toBe(BlockId.Dirt); // soil it grew from is untouched
-    expect(state.worldMeshDirty).toBe(true);
   });
 
   test("a sapling floating off soil never grows", () => {
@@ -108,7 +105,6 @@ describe("random block ticks", () => {
     state.blockChanges.set(9, 5, 8, BlockId.Grass); // neighbour column top is grass
     tickRandomBlocks(state, RANDOM_TICK_INTERVAL_SECONDS, scriptedRng(0));
     expect(state.world.get(8, 5, 8)).toBe(BlockId.Grass);
-    expect(state.worldMeshDirty).toBe(true);
   });
 
   test("exposed dirt with no grass neighbour stays dirt", () => {
@@ -143,7 +139,6 @@ describe("random block ticks", () => {
     tickRandomBlocks(state, RANDOM_TICK_INTERVAL_SECONDS, scriptedRng(0));
     expect(state.world.get(8, 9, 8)).toBe(BlockId.Kelp);
     expect(state.world.get(8, 10, 8)).toBe(BlockId.Water);
-    expect(state.worldMeshDirty).toBe(true);
   });
 
   test("kelp stops at its maximum stalk height in deep water", () => {

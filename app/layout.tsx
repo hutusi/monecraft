@@ -8,9 +8,16 @@ import type { ReactNode } from "react";
 import ServiceWorkerRegistration from "@/components/ServiceWorkerRegistration";
 import { pixelFont } from "./fonts";
 
+const description = "Build, explore and survive in a world made of blocks, alone or with friends. Free, in your browser, nothing to install.";
+
 export const metadata: Metadata = {
   title: "Monecraft",
-  description: "Minecraft-like game built with Next.js + Three.js"
+  description,
+  // Shared links need absolute image URLs. Unset (a build without the online
+  // stack), Next falls back to the deployment's own address.
+  metadataBase: process.env.BETTER_AUTH_URL ? new URL(process.env.BETTER_AUTH_URL) : undefined,
+  openGraph: { title: "Monecraft", description, type: "website", siteName: "Monecraft" },
+  twitter: { card: "summary_large_image" }
 };
 
 export const viewport: Viewport = {

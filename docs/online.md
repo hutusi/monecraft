@@ -98,6 +98,18 @@ open-time reconcile asks whether the remote is strictly _ahead_ of the cursor
 rather than merely different, so a remote that's behind (a restored backup)
 leaves newer local progress alone.
 
+**No local copy, no guessing.** The cursor only arbitrates between two saves. With
+nothing on the device the cloud save is always adopted, whatever the cursor says —
+a browser can drop IndexedDB and keep localStorage, and a surviving cursor would
+otherwise vouch for an empty world whose next push replaces the real one. And if
+the cloud save can't be fetched or parsed, opening is refused ("This world
+couldn't be opened") instead of starting fresh. Only the route's explicit
+`404 {"error":"no-save"}` means there is no save yet: a bare `404` is also what a
+deleted world, or one this account has lost access to, answers. The same goes for
+this device's own copy. If reading it fails, opening ends there; it isn't read a
+second time, because a storage hiccup followed by an empty answer would look like
+a fresh device, with a cursor that makes the empty world's first push valid. See [save-format.md](save-format.md#unreadable-saves).
+
 **Upgrading off the old timestamp cursor.** Before revisions, the cursor was the
 `updatedAt` a device last saw (a shared timestamp map). A device upgrading has a
 local save but no revision cursor yet, and the revision alone can't say whether
@@ -132,6 +144,10 @@ of the unload. The reconcile's `commitCursor()` is likewise the caller's to
 call **after** the local write commits: the cursor claims this device HOLDS
 that save, so advancing it past a failed write would make every later open
 read the remote as "not ahead" and refuse to adopt it.
+
+**Only `getSaveBlob` reads the blob.** Every other query in `worldsService.ts` selects
+`worldColumns`, the table's columns minus `saveBlob`: a bare `select()` on `worlds`
+would fetch megabytes per row to show a name.
 
 **Save-blob access is `sp-cloud`-only — both verbs.** Both kinds keep their blob
 in the same `worlds.saveBlob` column, but they do not share its ownership: an
@@ -312,6 +328,31 @@ owe a write". Stores **coalesce** — one in flight, at most one follow-up queue
 version guard, so overlapping writes race and the older can land last. The flag
 clears against the snapshot actually composed (a mutation mid-write stays
 dirty), and a failed write re-marks the room rather than dropping the state.
+
+**One failure stays one failure.** Every room shares the process and its timer
+thread, and an unhandled rejection or a throw out of a timer exits it, so nothing
+may escape its own socket or its own room:
+
+- `server/socketHandlers.ts` owns a socket's phases (`new → joining → joined →
+closed`). An error while joining or handling a frame is logged and closes that
+  socket with a retryable `1011` — so a database outage delays joins instead of
+  ending every session. A socket that closes at any point of the join leaves the
+  room again; otherwise the player would stay seated with no connection, and the
+  room would never go idle or give its `MAX_ROOMS` slot back.
+- A tick that throws costs that room one tick, and bars every store until one
+  works again: the state may be half-way through a change, and the save it would
+  replace is known to be good. That holds for queued stores and for `shutdown()`
+  too, which first tries one more tick so that a passing error doesn't cost
+  everyone the last minute. A refused store is owed, and so is an interval store
+  whose own tick failed (it is noted before anything can throw): the next good
+  tick makes up for it. After `MAX_FAILED_TICKS` in a row
+  the registry **retires** the room: closed with `4006` and deliberately not
+  persisted, so the next join loads the last good save (≤60 s old) rather than
+  the state that broke it. If that save is still being written, the join waits
+  for it: loading past it would read the older world, whose next persist would
+  then replace the newer one.
+- A stored save that exists but can't be read refuses the join with `4006`. It
+  never loads as "no save", because the fresh room would persist over it.
 
 **Single instance, by design.** Rooms live in the process's memory
 (`server/roomRegistry.ts`) with no cross-instance coordination — Postgres holds

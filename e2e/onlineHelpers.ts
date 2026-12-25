@@ -38,6 +38,11 @@ export async function waitForOnlineGame(page: Page): Promise<void> {
 
 /** Registers a fresh account: welcome gate's "Sign in" → auth screen → sign-up. */
 export async function signUp(page: Page, name: string, email: string): Promise<void> {
+  // Each player signs up from an address of their own, as they would in life.
+  // The auth server allows 3 sign-ups per 10 s per address, and two two-player
+  // specs back to back on one machine make four.
+  const part = () => Math.floor(Math.random() * 256);
+  await page.setExtraHTTPHeaders({ "x-forwarded-for": `10.${part()}.${part()}.${part()}` });
   await page.getByRole("button", { name: "Sign in", exact: true }).click();
   await page.getByRole("button", { name: "I need an account" }).click();
   await page.getByLabel("Email").fill(email);

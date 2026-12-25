@@ -93,7 +93,6 @@ export function fillPortalFrame(state: GameState, frame: PortalFrame): void {
       state.blockChanges.set(frame.base.x + dx * i, frame.base.y + j, frame.base.z + dz * i, BlockId.NetherPortal);
     }
   }
-  state.worldMeshDirty = true;
 }
 
 /**
@@ -165,7 +164,6 @@ export function clearAttachedPortal(state: GameState, x: number, y: number, z: n
     cleared += 1;
     stack.push([cx + 1, cy, cz], [cx - 1, cy, cz], [cx, cy + 1, cz], [cx, cy - 1, cz], [cx, cy, cz + 1], [cx, cy, cz - 1]);
   }
-  state.worldMeshDirty = true;
 }
 
 /**

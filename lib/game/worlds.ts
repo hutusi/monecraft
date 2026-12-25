@@ -12,7 +12,7 @@
  * under so a future baseline bump can discard its stale block-diffs.
  */
 
-import { isWorldType, type WorldType } from "@/lib/world";
+import { isWorldType, type WorldType } from "@/lib/world/worldTypes";
 import { isGameMode, type GameMode } from "./gameModes";
 import { isDifficulty, type Difficulty } from "./difficulties";
 import { WORLDGEN_VERSION } from "./config";

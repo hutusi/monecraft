@@ -431,7 +431,8 @@ export const WORLDGEN_VERSION = 12;
 
 // Rendering
 export const RENDER_RADIUS = 90;
-export const RENDER_GRID = 20;
+/** Milliseconds per frame spent (re)building chunk meshes; what's left over waits for the next frame. */
+export const CHUNK_BUILD_BUDGET_MS = 5;
 // Third-person camera boom, clamped against walls with a margin that keeps
 // the near plane (0.1) out of the blocking block.
 export const THIRD_PERSON_DISTANCE = 4;

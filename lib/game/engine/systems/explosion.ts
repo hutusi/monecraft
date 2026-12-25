@@ -50,8 +50,9 @@ const scratchKnock = new THREE.Vector3();
  * one `explosion` event for the renderer/audio.
  *
  * It rides the existing single-block edit chokepoint: each destroyed cell goes
- * through `blockChanges.set` (which relights locally and records the save delta),
- * and `worldMeshDirty` is set **once** so the whole crater costs a single remesh.
+ * through `blockChanges.set` (which relights locally, records the save delta, and
+ * marks the chunk), and the renderer redraws each marked chunk once per frame
+ * however many of its cells went.
  * It never removes mobs — it only lowers hp — so it is safe to call from inside
  * the mob tick loop; the caller sweeps any mob that reaches 0 hp.
  */
@@ -61,7 +62,6 @@ export function explode(state: GameState, cx: number, cy: number, cz: number, po
   const bx = Math.floor(cx);
   const by = Math.floor(cy);
   const bz = Math.floor(cz);
-  let changed = false;
 
   for (let dx = -radius; dx <= radius; dx += 1) {
     for (let dy = -radius; dy <= radius; dy += 1) {
@@ -94,11 +94,9 @@ export function explode(state: GameState, cx: number, cy: number, cz: number, po
         } else {
           state.blockChanges.set(x, y, z, BlockId.Air);
         }
-        changed = true;
       }
     }
   }
-  if (changed) state.worldMeshDirty = true;
 
   const damageRange = power * 2;
   const peak = power * EXPLOSION_DAMAGE_PER_POWER;
@@ -172,7 +170,6 @@ export function tickPrimedTnt(state: GameState, dt: number, deps: ExplosionDeps)
 
   for (const [x, y, z] of detonations) {
     state.blockChanges.set(x, y, z, BlockId.Air);
-    state.worldMeshDirty = true;
     explode(state, x + 0.5, y + 0.5, z + 0.5, TNT_EXPLOSION_POWER, deps);
   }
 }

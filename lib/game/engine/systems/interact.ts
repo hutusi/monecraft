@@ -104,7 +104,6 @@ function interactDoor(state: GameState, emit: EmitGameEvent, x: number, y: numbe
   if (!lower || lower.upper || !upper?.upper || lower.facing !== upper.facing || lower.open !== upper.open) return true;
   state.blockChanges.set(x, lowerY, z, doorBlock(lower.facing, !lower.open, false));
   state.blockChanges.set(x, lowerY + 1, z, doorBlock(lower.facing, !lower.open, true));
-  state.worldMeshDirty = true;
   emit({ type: "doorToggled", open: !lower.open });
   return true;
 }
@@ -356,7 +355,6 @@ export function tryUseHeldItem(state: GameState, player: PlayerState, emit: Emit
     if (result && world.get(result.hit.x, result.hit.y, result.hit.z) === BlockId.Lava) {
       if (!swapHeldForItem(player, "lava_bucket")) return false;
       state.blockChanges.set(result.hit.x, result.hit.y, result.hit.z, BlockId.Air);
-      state.worldMeshDirty = true;
       emit({ type: "bucketFilled", fluid: "lava" });
       return true;
     }
@@ -366,7 +364,6 @@ export function tryUseHeldItem(state: GameState, player: PlayerState, emit: Emit
     if (!water) return false;
     if (!swapHeldForItem(player, "water_bucket")) return false;
     state.blockChanges.set(water.x, water.y, water.z, BlockId.Air);
-    state.worldMeshDirty = true;
     emit({ type: "bucketFilled", fluid: "water" });
     return true;
   }
@@ -389,7 +386,6 @@ export function tryUseHeldItem(state: GameState, player: PlayerState, emit: Emit
   if (isWaterBucket && block === BlockId.Lava) {
     if (!swapHeldForItem(player, "bucket")) return false;
     state.blockChanges.set(x, y, z, BlockId.Obsidian);
-    state.worldMeshDirty = true;
     emit({ type: "lavaSolidified" });
     return true;
   }
@@ -411,7 +407,6 @@ export function tryUseHeldItem(state: GameState, player: PlayerState, emit: Emit
       state.blockChanges.set(px, py, pz, BlockId.Air);
       return false;
     }
-    state.worldMeshDirty = true;
     emit({ type: "bucketEmptied", fluid: isWaterBucket ? "water" : "lava" });
     return true;
   }
@@ -424,7 +419,6 @@ export function tryUseHeldItem(state: GameState, player: PlayerState, emit: Emit
     } else if (block >= BlockId.WheatStage0 && block <= BlockId.WheatStage2) {
       const next = Math.min(block + 1 + Math.floor(rng() * BONE_MEAL_CROP_STAGES_MAX), BlockId.WheatStage3) as BlockId;
       state.blockChanges.set(x, y, z, next);
-      state.worldMeshDirty = true;
     } else {
       return false;
     }
@@ -437,7 +431,6 @@ export function tryUseHeldItem(state: GameState, player: PlayerState, emit: Emit
     if (block !== BlockId.Grass && block !== BlockId.Dirt) return false;
     state.blockChanges.set(x, y, z, BlockId.Farmland);
     player.inventory = consumeToolDurability(player.inventory, player.selectedSlot, 1, rng) ?? player.inventory;
-    state.worldMeshDirty = true;
     emit({ type: "tilledSoil" });
     return true;
   }
@@ -448,7 +441,6 @@ export function tryUseHeldItem(state: GameState, player: PlayerState, emit: Emit
     if ((block !== BlockId.Grass && block !== BlockId.Dirt) || world.get(x, y + 1, z) !== BlockId.Air) return false;
     state.blockChanges.set(x, y + 1, z, BlockId.Sapling);
     player.inventory = adjustSlotCount(player.inventory, slot.id, -1, player.selectedSlot) ?? player.inventory;
-    state.worldMeshDirty = true;
     emit({ type: "plantedSapling" });
     return true;
   }
@@ -457,7 +449,6 @@ export function tryUseHeldItem(state: GameState, player: PlayerState, emit: Emit
   if (block !== BlockId.Farmland || world.get(x, y + 1, z) !== BlockId.Air) return false;
   state.blockChanges.set(x, y + 1, z, BlockId.WheatStage0);
   player.inventory = adjustSlotCount(player.inventory, slot.id, -1, player.selectedSlot) ?? player.inventory;
-  state.worldMeshDirty = true;
   emit({ type: "plantedSeed" });
   return true;
 }

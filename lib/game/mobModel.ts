@@ -1,5 +1,6 @@
 import * as THREE from "three";
-import type { MobModel } from "@/lib/game/types";
+import { MOB_TEMPLATES } from "@/lib/game/mobs";
+import type { MobKind, MobModel } from "@/lib/game/types";
 
 export function createMobModel(
   bodyColor: number,
@@ -112,4 +113,9 @@ function createFishModel(
     materials,
     geometries: [bodyGeo, tailGeo, finGeo, eyeGeo]
   };
+}
+
+/** Builds the Three.js model for a mob kind (renderer side). */
+export function createMobModelForKind(kind: MobKind) {
+  return createMobModel(...MOB_TEMPLATES[kind].modelArgs);
 }

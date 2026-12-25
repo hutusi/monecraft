@@ -500,7 +500,7 @@ those overflow slots on load (`readContainers` rebuilds a `CHEST_SLOTS`-length a
 ## Persistence & rendering
 
 `AUTOSAVE_INTERVAL_MS`, `WORLDGEN_VERSION`, `SAVE_KEY` (legacy), `STUCK_RESET_SECONDS`,
-`RENDER_RADIUS`, `RENDER_GRID`, `THIRD_PERSON_DISTANCE`, `THIRD_PERSON_MARGIN`.
+`RENDER_RADIUS`, `CHUNK_BUILD_BUDGET_MS`, `THIRD_PERSON_DISTANCE`, `THIRD_PERSON_MARGIN`.
 
 ## Redstone
 
@@ -515,10 +515,13 @@ out"); raising it grows the per-pass BFS over large builds.
 `REDSTONE_BUTTON_PRESS_SECONDS` is the button's pulse width — long enough to
 walk through a button-driven door.
 
-`RENDER_RADIUS` is the biggest **performance** lever: the renderer meshes one region
-of this radius around the player, so larger values draw more terrain at higher cost;
-`RENDER_GRID` is how far the player moves before that mesh rebuilds (smaller = more
-frequent rebuilds, fresher view). `STUCK_RESET_SECONDS` is how long an overlap is
+`RENDER_RADIUS` is the biggest **performance** lever: every 16×16 chunk within this
+distance of the player is meshed and drawn, so larger values draw more terrain at
+higher memory and first-frame cost (the fog in `dimensionProfiles.ts` is what players
+see end the view, so raise them together). `CHUNK_BUILD_BUDGET_MS` (5) is how much of
+each frame goes to building chunk meshes, at about 1 ms a chunk on a fast computer:
+higher fills in new terrain sooner while running, lower keeps frames steadier on slow
+devices. `STUCK_RESET_SECONDS` is how long an overlap is
 tolerated before the auto-unstuck teleport fires.
 
 ## Multiplayer networking
@@ -574,6 +577,9 @@ None affect single-player, and none are save-sensitive.
   → `4008` kick).
 - **Persistence** — `PERSIST_INTERVAL_TICKS` (`1200` = 60 s dirty-persist; also
   the crash-loss bound), idle-evict at 5 min (`roomRegistry.ts`).
+- **Fault tolerance** — `MAX_FAILED_TICKS` (`20` = 1 s, `room.ts`): consecutive
+  throwing ticks before a room is dropped without saving. Lower gives up on
+  worlds that would have recovered; higher keeps players in a frozen one longer.
 - **Nether shard linger** — `NETHER_SHARD_LINGER_MS` (env, default `60000`):
   how long a room keeps its EMPTY nether engine before persisting and dropping
   it (~40 MB back). Longer = snappier there-and-back trips (no worldgen

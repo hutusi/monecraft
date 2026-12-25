@@ -134,6 +134,13 @@ body {
     animation: none !important;
   }
 
+  /* A still, full bar: the text next to it says what is going on. */
+  .world-loading-bar::before {
+    width: 100%;
+    opacity: 0.5;
+    animation: none;
+  }
+
   .inv-slot,
   .hotbar-slot,
   .mc-button {

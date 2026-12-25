@@ -61,7 +61,6 @@ function makeState(world: VoxelWorld, mobs: MobState[] = []): GameState {
     player,
     mobs,
     primedTnt: new Map<number, number>(),
-    worldMeshDirty: false,
     timers: createTimers()
   } as unknown as GameState;
 }
@@ -84,7 +83,6 @@ describe("explode — block destruction", () => {
     expect(world.get(8, 8, 8)).toBe(BlockId.Air); // center cleared
     expect(world.get(8, 10, 8)).toBe(BlockId.Air); // distance 2 — solidly inside the blast
     expect(world.get(8, 4, 8)).toBe(BlockId.Dirt); // distance 4 > power 3 — untouched
-    expect(state.worldMeshDirty).toBe(true);
     expect(events.filter((e) => e.type === "explosion")).toHaveLength(1);
   });
 

@@ -3491,7 +3491,6 @@ describe("portal travel (swap-on-travel)", () => {
     engine.state.blockChanges.drainEdits(); // clear boot noise
     const pos = engine.ensureArrival({ x: 30, y: 41, z: 30 });
     expect(engine.state.world.get(pos.x, pos.y, pos.z)).toBe(BlockId.NetherPortal);
-    expect(engine.state.worldMeshDirty).toBe(true);
     const edits = engine.state.blockChanges.drainEdits();
     expect(edits.some(([idx, block]) => block === BlockId.NetherPortal && idx === engine.state.world.index(pos.x, pos.y, pos.z))).toBe(true);
     // A second arrival at the same anchor reuses the portal — zero new writes.

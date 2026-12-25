@@ -235,7 +235,6 @@ export function tickMining(
     addBlockDrop(player, targetBlock as BlockId, rng, tool); // Fortune on the tool multiplies ore drops
     awardXp(player, xpForBlock(targetBlock as BlockId), emit); // ore blocks grant XP; everything else is 0
   }
-  state.worldMeshDirty = true;
   resetMining(player);
   emit({ type: "blockBroken", blockId: targetBlock as BlockId, x: bx, y: by, z: bz });
 }
@@ -318,6 +317,5 @@ export function placeSelectedBlock(state: GameState, player: PlayerState, emit: 
   // so the power pass sees it; removals self-heal, so placement is the only seam.
   if (isRedstoneBlock(slot.blockId) || isRailBlock(slot.blockId)) trackRedstoneCell(state, tx, ty, tz);
 
-  state.worldMeshDirty = true;
   emit({ type: "blockPlaced", blockId: slot.blockId, x: tx, y: ty, z: tz });
 }

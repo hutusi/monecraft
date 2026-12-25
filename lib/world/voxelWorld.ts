@@ -1,4 +1,5 @@
 import { BiomeId, BlockId, WORLD_SIZE_X, WORLD_SIZE_Y, WORLD_SIZE_Z } from "./blocks";
+import { ChunkRevisions } from "./chunks";
 import { isDoorBlock } from "./doors";
 import { isRailBlock } from "./rails";
 import { isRedstoneOverlay } from "./redstone";
@@ -12,6 +13,14 @@ import { portableSin } from "./noise";
  * feeds terrain generation. Changing either breaks every existing save — see
  * generation.test.ts.
  */
+/** Collided with, rather than walked through: water and a portal's surface are not (the solid raycast passes them too). */
+const isSolidBlock = (block: number): boolean => block !== BlockId.Air && block !== BlockId.Water && block !== BlockId.NetherPortal;
+
+/** What highestSolidY calls ground, per block id. World generation asks it of every column, several times over. */
+const GROUND = Uint8Array.from({ length: 256 }, (_, block) =>
+  Number(isSolidBlock(block) && !isDoorBlock(block) && !isRedstoneOverlay(block) && !isRailBlock(block))
+);
+
 export class VoxelWorld {
   readonly sizeX: number;
   readonly sizeY: number;
@@ -21,12 +30,14 @@ export class VoxelWorld {
   /**
    * Per-voxel light, packed (skyLight << 4) | blockLight, 0..15 each. A DERIVED
    * cache (never serialized): computeFullLight bakes it from blocks at load and
-   * applyEdit patches it on block edits — see lighting.ts. Starts dark; the
-   * engine bakes it once the block grid is final. Renderer-only: a headless
-   * engine replaces it with a zero-length array (getSky/getBlockLight then
-   * read 0, which nothing server-side consumes).
+   * applyEdit patches it on block edits — see lighting.ts. EMPTY (zero-length,
+   * so getSky/getBlockLight read 0) until the engine bakes it once the block
+   * grid is final: the bake allocates its own ~39 MB, and a headless engine
+   * never bakes at all — nothing server-side reads light.
    */
-  light: Uint8Array;
+  light: Uint8Array = new Uint8Array(0);
+  /** Which chunks changed since they were last drawn. Moved by the edit paths, not by set() — see there. */
+  readonly chunks: ChunkRevisions;
 
   constructor(sizeX = WORLD_SIZE_X, sizeY = WORLD_SIZE_Y, sizeZ = WORLD_SIZE_Z, seed = 1337) {
     this.sizeX = sizeX;
@@ -34,7 +45,7 @@ export class VoxelWorld {
     this.sizeZ = sizeZ;
     this.seed = seed;
     this.blocks = new Uint8Array(sizeX * sizeY * sizeZ);
-    this.light = new Uint8Array(sizeX * sizeY * sizeZ);
+    this.chunks = new ChunkRevisions(sizeX, sizeZ);
   }
 
   index(x: number, y: number, z: number): number {
@@ -50,16 +61,18 @@ export class VoxelWorld {
     return this.blocks[this.index(x, y, z)];
   }
 
+  /**
+   * Raw write, for building a world. It neither relights nor marks the chunk
+   * changed: once the world is live, every edit goes through the engine's
+   * blockChanges tracker, which does both (and records the save delta).
+   */
   set(x: number, y: number, z: number, block: BlockId): void {
     if (!this.inBounds(x, y, z)) return;
     this.blocks[this.index(x, y, z)] = block;
   }
 
   isSolid(x: number, y: number, z: number): boolean {
-    const block = this.get(x, y, z);
-    // Water and the portal surface are walked into, never collided with (the
-    // portal also lets the solid raycast pass — you target the frame, not it).
-    return block !== BlockId.Air && block !== BlockId.Water && block !== BlockId.NetherPortal;
+    return isSolidBlock(this.get(x, y, z));
   }
 
   /** Sky-light level (0..15) at a voxel. Outside the world reads as open sky. */
@@ -75,9 +88,11 @@ export class VoxelWorld {
   }
 
   highestSolidY(x: number, z: number): number {
-    for (let y = this.sizeY - 1; y >= 0; y -= 1) {
-      const block = this.get(x, y, z);
-      if (this.isSolid(x, y, z) && !isDoorBlock(block) && !isRedstoneOverlay(block) && !isRailBlock(block)) return y;
+    if (!this.inBounds(x, 0, z)) return 0;
+    const layer = this.sizeX * this.sizeZ;
+    let idx = this.index(x, this.sizeY - 1, z);
+    for (let y = this.sizeY - 1; y >= 0; y -= 1, idx -= layer) {
+      if (GROUND[this.blocks[idx]]) return y;
     }
     return 0;
   }

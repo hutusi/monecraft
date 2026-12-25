@@ -1,11 +1,12 @@
 import * as THREE from "three";
-import { BLOCK_COLORS, buildGeometryLayersRegion, createBlockAtlasTexture, voxelRaycast, VoxelWorld } from "@/lib/world";
-import { EYE_HEIGHT, RENDER_GRID, RENDER_RADIUS, THIRD_PERSON_DISTANCE, THIRD_PERSON_MARGIN, WALK_SPEED } from "@/lib/game/config";
+import { BLOCK_COLORS, createBlockAtlasTexture, voxelRaycast } from "@/lib/world";
+import { EYE_HEIGHT, THIRD_PERSON_DISTANCE, THIRD_PERSON_MARGIN, WALK_SPEED } from "@/lib/game/config";
 import { sunAngleAt } from "@/lib/game/engine/systems/dayNight";
 import type { GameEvent, GameState } from "@/lib/game/engine/state";
 import { MOB_TEMPLATES } from "@/lib/game/mobs";
 import type { PlayerPalette } from "@/lib/game/playerSkins";
 import { cameraOffsetDirection, computeCameraPose } from "./cameraView";
+import { type ChunkMeshes, createChunkMeshes } from "./chunkMeshes";
 import { DIMENSION_PROFILES, type DimensionProfile } from "./dimensionProfiles";
 import { createCrackOverlay, type CrackOverlayView } from "./crackOverlay";
 import { createHeldItemView, type HeldItemView } from "./heldItem";
@@ -62,10 +63,9 @@ function patchVoxelLighting(material: THREE.MeshStandardMaterial, skyLightFloor:
 
 /**
  * Maps simulation state to Three.js every frame in sync(): camera from
- * yaw/pitch, world mesh from the voxel data (region-windowed, rebuilt when the
- * player crosses a RENDER_GRID boundary or state.worldMeshDirty is set), mob
- * models keyed by mob id, the held item, the crack overlay, and day-night
- * lighting. Owns every GPU resource and frees them in dispose().
+ * yaw/pitch, the world as per-chunk meshes (chunkMeshes.ts), mob models keyed
+ * by mob id, the held item, the crack overlay, and day-night lighting. Owns
+ * every GPU resource and frees them in dispose().
  */
 export class GameRenderer {
   private readonly mount: HTMLElement;
@@ -83,10 +83,7 @@ export class GameRenderer {
   // Solid + glass terrain share one block atlas; held as a field so dispose() can
   // release it (THREE.Material.dispose() does not dispose its map texture).
   private readonly blockAtlasTexture: THREE.Texture;
-  private worldMesh: THREE.Mesh;
-  private glassMesh: THREE.Mesh;
-  private currentRegionX = Number.NaN;
-  private currentRegionZ = Number.NaN;
+  private readonly chunkMeshes: ChunkMeshes;
   private readonly heldItem: HeldItemView;
   private readonly crackOverlay: CrackOverlayView;
   private readonly mobVisuals: MobVisuals;
@@ -165,10 +162,7 @@ export class GameRenderer {
     // torch/lava block light back as a glow (see patchVoxelLighting).
     patchVoxelLighting(this.worldMaterial, profile.skyLightFloor);
     patchVoxelLighting(this.glassMaterial, profile.skyLightFloor);
-    this.worldMesh = new THREE.Mesh(new THREE.BufferGeometry(), this.worldMaterial);
-    this.glassMesh = new THREE.Mesh(new THREE.BufferGeometry(), this.glassMaterial);
-    this.scene.add(this.worldMesh);
-    this.scene.add(this.glassMesh);
+    this.chunkMeshes = createChunkMeshes(this.scene, { opaque: this.worldMaterial, glass: this.glassMaterial });
     this.scene.add(this.camera);
 
     this.heldItem = createHeldItemView(this.camera);
@@ -208,7 +202,7 @@ export class GameRenderer {
     // (camera.localToWorld below) reads this frame's pose, not the last frame's.
     this.camera.updateMatrixWorld();
     if (!state.paused) this.precip?.sync(state, dtMs, this.camera.position);
-    this.syncWorldMesh(state);
+    this.chunkMeshes.sync(state.world, state.player.position.x, state.player.position.z);
     this.heldItem.update(state.inventory[state.selectedSlot], {
       timeMs,
       miningActive: state.mining.targetKey !== "",
@@ -583,14 +577,15 @@ export class GameRenderer {
     this.mobVisuals.dispose();
     this.crackOverlay.dispose();
     this.heldItem.dispose();
-    this.scene.remove(this.worldMesh);
-    this.scene.remove(this.glassMesh);
-    this.worldMesh.geometry.dispose();
-    this.glassMesh.geometry.dispose();
+    this.chunkMeshes.dispose();
     this.worldMaterial.dispose();
     this.glassMaterial.dispose();
     this.blockAtlasTexture.dispose();
     this.webgl.dispose();
+    // Give the context back now instead of whenever the canvas is collected:
+    // every world opened and portal crossed creates a new one, and past ~16 the
+    // browser starts killing the oldest, which may be the one on screen.
+    this.webgl.forceContextLoss();
     this.mount.removeChild(this.webgl.domElement);
   }
 
@@ -611,30 +606,6 @@ export class GameRenderer {
     this.camera.rotation.order = "YXZ";
     this.camera.rotation.y = pose.yaw;
     this.camera.rotation.x = pose.pitch;
-  }
-
-  private syncWorldMesh(state: GameState): void {
-    const regionX = Math.floor(state.player.position.x / RENDER_GRID) * RENDER_GRID;
-    const regionZ = Math.floor(state.player.position.z / RENDER_GRID) * RENDER_GRID;
-    if (!state.worldMeshDirty && regionX === this.currentRegionX && regionZ === this.currentRegionZ) return;
-
-    state.worldMeshDirty = false;
-    this.currentRegionX = regionX;
-    this.currentRegionZ = regionZ;
-
-    this.rebuildWorldMesh(state.world, regionX, regionZ);
-  }
-
-  private rebuildWorldMesh(world: VoxelWorld, regionX: number, regionZ: number): void {
-    const geometry = buildGeometryLayersRegion(world, regionX - RENDER_RADIUS, regionX + RENDER_RADIUS, regionZ - RENDER_RADIUS, regionZ + RENDER_RADIUS);
-    this.scene.remove(this.worldMesh);
-    this.scene.remove(this.glassMesh);
-    this.worldMesh.geometry.dispose();
-    this.glassMesh.geometry.dispose();
-    this.worldMesh = new THREE.Mesh(geometry.opaque, this.worldMaterial);
-    this.glassMesh = new THREE.Mesh(geometry.glass, this.glassMaterial);
-    this.scene.add(this.worldMesh);
-    this.scene.add(this.glassMesh);
   }
 
   private syncDayNight(state: GameState): void {
