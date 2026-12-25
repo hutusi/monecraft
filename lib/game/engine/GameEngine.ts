@@ -27,9 +27,6 @@ import {
   JUMP_VELOCITY,
   ENCHANT_COST_LEVELS,
   HOTBAR_SLOTS,
-  MAX_HUNGER,
-  MAX_HEARTS,
-  MAX_OXYGEN,
   MINE_REACH,
   POISON_DURATION,
   POISON_FLOOR_HP,
@@ -90,8 +87,8 @@ import {
   serializeStats,
   serializeVehicles
 } from "@/lib/game/save";
-import { canEditBlocks, canInteract, isGameMode, isNoclip, type GameMode } from "@/lib/game/gameModes";
-import { hostilesSpawn, isDifficulty, type Difficulty } from "@/lib/game/difficulties";
+import { canEditBlocks, canInteract, isNoclip, type GameMode } from "@/lib/game/gameModes";
+import { type Difficulty } from "@/lib/game/difficulties";
 import { createNetherFloorYAt, createSurfaceYAt, findWorldSpawn, randomLandPointNear, type SurfaceYAtFn } from "@/lib/game/spawn";
 import type { DimensionId, DimensionSection, InventorySlot, SaveData, SavedPlayer } from "@/lib/game/types";
 import { createBlockChangeTracker, type DetailedEdit } from "./blockChanges";
@@ -150,7 +147,8 @@ import { tickRandomBlocks } from "./systems/randomTicks";
 import { tickBreeding } from "./systems/breeding";
 import { HudProjector, readDebugInfo, tickDebugInfo } from "./snapshot";
 import { trySummonBoss } from "./systems/boss";
-import { defeatMob, despawnHostiles, restorePersistedMobs } from "./systems/mobLifecycle";
+import { defeatMob, restorePersistedMobs } from "./systems/mobLifecycle";
+import { relocateToSafety, switchDifficulty, switchGameMode } from "./systems/modeSwitch";
 import { tickRaid, trySoundHorn } from "./systems/raid";
 import {
   assignVillagerProfessions,
@@ -444,7 +442,7 @@ export class GameEngine {
       !isNoclip(localPlayer.gameMode) &&
       (collidesAt(world, localPlayer.position, PLAYER_HALF_WIDTH, PLAYER_HEIGHT) || localPlayer.position.y < 2)
     ) {
-      this.forceUnstuck(localPlayer);
+      relocateToSafety(this.state, localPlayer, this.surfaceYAt);
     }
 
     spawnInitialMobs(this.state, this.rng, this.surfaceYAt);
@@ -696,7 +694,7 @@ export class GameEngine {
       const inBadState = collidesAt(state.world, player.position, PLAYER_HALF_WIDTH, PLAYER_HEIGHT) || player.position.y < 2;
       player.timers.stuckTimer = inBadState ? player.timers.stuckTimer + dt : 0;
       if (player.timers.stuckTimer > STUCK_RESET_SECONDS) {
-        this.forceUnstuck(player);
+        relocateToSafety(state, player, this.surfaceYAt);
         player.timers.stuckTimer = 0;
       }
     }
@@ -1032,16 +1030,16 @@ export class GameEngine {
         break;
       }
       case "setGameMode": {
-        this.switchGameMode(player, command.mode);
+        switchGameMode(state, player, command.mode, this.surfaceYAt);
         break;
       }
       case "setDifficulty": {
-        this.switchDifficulty(command.difficulty);
+        switchDifficulty(state, command.difficulty);
         break;
       }
       case "unstuck": {
         if (player.isDead) break;
-        this.forceUnstuck(player);
+        relocateToSafety(state, player, this.surfaceYAt);
         break;
       }
       case "pause": {
@@ -1493,72 +1491,12 @@ export class GameEngine {
   }
 
   /**
-   * Switches the live game mode (from the pause menu), resetting transient state
-   * so nothing leaks across: queued hazard damage is cleared, the bars refill
-   * (hidden anyway in no-damage modes), flight matches the mode (Spectator
-   * always airborne), open panels close, and leaving noclip lifts the player out
-   * of any wall they were sitting in.
-   */
-  private switchGameMode(player: PlayerState, next: GameMode): void {
-    const state = this.state;
-    if (state.hardcore) return; // locked to Survival (Spectator after game-over); the death transition sets the mode directly
-    if (!isGameMode(next) || next === player.gameMode || player.isDead) return;
-    player.gameMode = next;
-
-    const t = player.timers;
-    t.lavaBurnTimer = 0;
-    t.lavaDamageTimer = 0;
-    t.voidTimer = 0;
-    t.waterExposureTimer = 0;
-    t.waterDamageTimer = 0;
-    t.drownTimer = 0;
-    player.hearts = MAX_HEARTS;
-    player.hunger = MAX_HUNGER;
-    player.oxygen = MAX_OXYGEN;
-
-    player.isFlying = next === "spectator";
-    resetMining(player);
-    closePanels(player);
-
-    if (!isNoclip(next) && (collidesAt(state.world, player.position, PLAYER_HALF_WIDTH, PLAYER_HEIGHT) || player.position.y < 2)) {
-      this.forceUnstuck(player);
-    }
-  }
-
-  /**
-   * Switches the live difficulty (from the pause menu). The spawn directors and
-   * mob AI read state.difficulty every tick, so raising/lowering just changes the
-   * numbers they use next tick — the one thing needing action here is dropping to
-   * Peaceful, which must clear the hostiles already on the field (the directors
-   * only govern *new* spawns). Resetting the starvation accumulator stops a stale
-   * timer from biting right after a Peaceful→Hard flip. Unlike switchGameMode this
-   * has no respawn-coupled state to guard, so it is allowed even while dead — a
-   * player should be able to flip to Peaceful to stop a hostile pile-on.
-   */
-  /**
    * World-level difficulty switch for callers that aren't a player command —
    * a multiplayer room mirrors the owner's setDifficulty into every dimension
    * engine so e.g. Peaceful despawns hostiles everywhere at once.
    */
   setWorldDifficulty(next: Difficulty): void {
-    this.switchDifficulty(next);
-  }
-
-  private switchDifficulty(next: Difficulty): void {
-    const state = this.state;
-    if (state.hardcore) return; // locked to Hard for the world's life
-    if (!isDifficulty(next) || next === state.difficulty) return;
-    state.difficulty = next;
-    for (const p of state.players.values()) p.timers.starvationTimer = 0;
-    if (!hostilesSpawn(next)) despawnHostiles(state);
-  }
-
-  private forceUnstuck(player: PlayerState): void {
-    const state = this.state;
-    const safe = findWorldSpawn(state.world, state.dimension, this.surfaceYAt, player.position.x, player.position.z);
-    player.position.set(safe.x, safe.y, safe.z);
-    player.velocity.set(0, 0, 0);
-    player.onGround = false;
+    switchDifficulty(this.state, next);
   }
 
   private respawn(player: PlayerState): void {

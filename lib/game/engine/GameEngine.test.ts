@@ -3544,7 +3544,7 @@ describe("portal travel (swap-on-travel)", () => {
 });
 
 describe("nether unstuck", () => {
-  test("forceUnstuck in the nether relocates to a cavern-floor pocket, never the bedrock roof", () => {
+  test("unstuck in the nether relocates to a cavern-floor pocket, never the bedrock roof", () => {
     const nether = new GameEngine({ dimension: "nether", seed: 1337, rng: mulberry32(42), worldSize: { x: 64, y: 150, z: 64 } });
     const player = nether.state.player;
     // Wedge the player inside the solid netherrack mass, then ask for rescue.
