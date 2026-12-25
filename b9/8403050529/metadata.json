@@ -1,0 +1,33 @@
+{
+  "cli_version": "0.7.5",
+  "checkpoint_id": "b98403050529",
+  "strategy": "manual-commit",
+  "branch": "feat/fast-robust-elegant",
+  "checkpoints_count": 0,
+  "files_touched": [
+    "CHANGELOG.md",
+    "docs/architecture.md",
+    "docs/protocol.md",
+    "docs/testing.md",
+    "lib/net/NetworkSession.test.ts",
+    "lib/net/codec.ts",
+    "lib/net/protocol.test.ts",
+    "server/room.test.ts",
+    "server/room.ts"
+  ],
+  "sessions": [
+    {
+      "metadata": "/b9/8403050529/0/metadata.json",
+      "transcript": "/b9/8403050529/0/full.jsonl",
+      "content_hash": "/b9/8403050529/0/content_hash.txt",
+      "prompt": "/b9/8403050529/0/prompt.txt"
+    }
+  ],
+  "token_usage": {
+    "input_tokens": 420,
+    "cache_creation_tokens": 2241211,
+    "cache_read_tokens": 44000965,
+    "output_tokens": 458362,
+    "api_call_count": 203
+  }
+}
