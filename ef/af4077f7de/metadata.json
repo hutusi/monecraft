@@ -1,0 +1,33 @@
+{
+  "cli_version": "0.7.5",
+  "checkpoint_id": "efaf4077f7de",
+  "strategy": "manual-commit",
+  "branch": "refactor/engine-split",
+  "checkpoints_count": 0,
+  "files_touched": [
+    "docs/adding-content.md",
+    "docs/architecture.md",
+    "lib/game/engine/GameEngine.ts",
+    "lib/game/engine/commandHandlers/index.ts",
+    "lib/game/engine/commandHandlers/inventory.ts",
+    "lib/game/engine/commandHandlers/session.ts",
+    "lib/game/engine/commandHandlers/stations.ts",
+    "lib/game/engine/commandHandlers/types.ts",
+    "lib/game/engine/commandHandlers/world.ts"
+  ],
+  "sessions": [
+    {
+      "metadata": "/ef/af4077f7de/0/metadata.json",
+      "transcript": "/ef/af4077f7de/0/full.jsonl",
+      "content_hash": "/ef/af4077f7de/0/content_hash.txt",
+      "prompt": ""
+    }
+  ],
+  "token_usage": {
+    "input_tokens": 6,
+    "cache_creation_tokens": 15789,
+    "cache_read_tokens": 1060429,
+    "output_tokens": 5520,
+    "api_call_count": 3
+  }
+}

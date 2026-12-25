@@ -1,0 +1,47 @@
+{
+  "cli_version": "0.7.5",
+  "checkpoint_id": "efaf4077f7de",
+  "session_id": "dd198a6b-0bee-462e-adad-ea73c84c4b4a",
+  "strategy": "manual-commit",
+  "created_at": "2026-12-25T15:03:29.22482Z",
+  "branch": "refactor/engine-split",
+  "checkpoints_count": 0,
+  "files_touched": [
+    "docs/adding-content.md",
+    "docs/architecture.md",
+    "lib/game/engine/GameEngine.ts",
+    "lib/game/engine/commandHandlers/index.ts",
+    "lib/game/engine/commandHandlers/inventory.ts",
+    "lib/game/engine/commandHandlers/session.ts",
+    "lib/game/engine/commandHandlers/stations.ts",
+    "lib/game/engine/commandHandlers/types.ts",
+    "lib/game/engine/commandHandlers/world.ts"
+  ],
+  "agent": "Claude Code",
+  "model": "claude-opus-5-6",
+  "turn_id": "aefe2c476f1d",
+  "checkpoint_transcript_start": 3168,
+  "transcript_lines_at_start": 3168,
+  "token_usage": {
+    "input_tokens": 6,
+    "cache_creation_tokens": 15789,
+    "cache_read_tokens": 1060429,
+    "output_tokens": 5520,
+    "api_call_count": 3
+  },
+  "session_metrics": {
+    "turn_count": 19
+  },
+  "initial_attribution": {
+    "calculated_at": "2026-12-25T15:03:28.911525Z",
+    "agent_lines": 455,
+    "agent_removed": 384,
+    "human_added": 0,
+    "human_modified": 0,
+    "human_removed": 0,
+    "total_committed": 455,
+    "total_lines_changed": 839,
+    "agent_percentage": 100,
+    "metric_version": 2
+  }
+}
