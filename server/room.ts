@@ -118,7 +118,8 @@ type ClientConn = {
     mountedVehicleId: number | null;
     advancementsSize: number;
     statsSig: string;
-    panelKey: string;
+    /** The panel as last sent. Null: no telling what their screen shows, so the next tick says. */
+    panelKey: string | null;
   } | null;
   /** The open chest's slots as last sent (replaced on every move, so a reference compare finds a change). Null: no chest open. */
   containerShadow: unknown;
@@ -129,8 +130,6 @@ function openPanelOf(player: PlayerState): OpenPanel | null {
   if (!hasWorldPanel(player)) return null;
   return { station: player.craftingStation, profession: player.activeVillagerProfession, container: player.openContainerIndex };
 }
-
-const NO_PANEL_KEY = JSON.stringify(null);
 
 /** Knobs only tests turn. */
 export type RoomOptions = {
@@ -690,11 +689,11 @@ export class Room {
           }
         }
         shard.engine.dispatch(message.cmd, playerId, opts);
-        // The client closed its panel before telling us, so that is what it shows
-        // now. Reopening the same one before the next tick has to count as a
-        // change, or it would stay shut on their screen and open over here.
+        // The client closed its panel before telling us, but a tick already on its
+        // way may open it there again, and they may reopen it before our next one.
+        // Whichever it was, the next tick states what is open, so both sides agree.
         if (message.cmd.type === "closePanels") {
-          if (conn.shadow) conn.shadow.panelKey = NO_PANEL_KEY;
+          if (conn.shadow) conn.shadow.panelKey = null;
           conn.containerShadow = null;
         }
         return;

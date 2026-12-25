@@ -140,6 +140,19 @@ describe("chests online", () => {
     expect(alice.here).toMatchObject({ inventoryOpen: true, openContainerIndex: chest });
   });
 
+  test("a chest closed while the server is still announcing it stays closed", async () => {
+    online = await openOnlineRoom();
+    const alice = await online.join("alice", "owner");
+    await standBefore(alice, BlockId.Chest);
+    await rightClick(alice);
+    // A full delta, as after a stalled connection, says the chest is open and is still on its way…
+    (online.room as unknown as { clients: Map<string, { shadow: unknown }> }).clients.get("alice")!.shadow = null;
+    tickRoom(online.room);
+    press(alice); // …when she closes it.
+    await online.exchange(2);
+    expectNothingOpen(alice);
+  });
+
   test("a chest that is broken or blown up closes for whoever had it open", async () => {
     online = await openOnlineRoom();
     const alice = await online.join("alice", "owner");
