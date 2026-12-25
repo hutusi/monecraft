@@ -131,7 +131,7 @@ Read by `systems/spawnDirector.ts` (the spawn gate + cadence/cap scales),
 `systems/mobAI.ts` (the per-hit damage scale, applied at the strike — templates are
 never mutated), and `systems/playerStats.ts` (faster Peaceful regen + the
 starvation floor). **Peaceful** also despawns existing hostiles the moment you
-switch to it (`GameEngine.switchDifficulty`). Note these dials are independent of
+switch to it (`switchDifficulty` in `systems/modeSwitch.ts`). Note these dials are independent of
 game mode: Peaceful stops hostile _spawns_ regardless of mode, while damage/threat
 still gate on the mode (Creative is invulnerable at any difficulty). The **Hardcore**
 flag (a per-world boolean, not a tunable) forces this dial to Hard and locks it — see
@@ -174,7 +174,7 @@ the 0–15 levels), and the cave-darkness floor + torch tint are shader constant
 `ROTTEN_FLESH_POISON_CHANCE`.
 
 Read by `systems/statusEffects.ts` (and the seams it feeds: `playerMotion.ts`
-for speed and jump-boost, the melee dispatch in `GameEngine.ts` for strength,
+for speed and jump-boost, the `attack` handler in `commandHandlers/world.ts` for strength,
 `mining.ts` for haste, `playerLife.ts` for resistance, and the gated
 `tickLavaExposure`/`tickOxygen` for fire-resist/water-breathing). The
 `*_DURATION` values are how long a drunk potion lasts (default Minecraft-ish:
@@ -236,7 +236,7 @@ progression; the XP-source tables are the earning dial.
 `GRINDSTONE_REFUND_XP_PER_LEVEL`.
 
 The anvil spends XP levels to maintain gear (`lib/game/anvil.ts`, applied in
-`GameEngine.dispatch`): **combine** a duplicate for `ANVIL_COMBINE_COST_LEVELS` (4) —
+`engine/commandHandlers/stations.ts`): **combine** a duplicate for `ANVIL_COMBINE_COST_LEVELS` (4) —
 the two durabilities add together plus a `ANVIL_REPAIR_BONUS_PCT` (0.12 × max) bonus,
 and enchantments merge at the higher level; **material repair** for
 `ANVIL_REPAIR_COST_LEVELS` (1) restores `ANVIL_MATERIAL_REPAIR_PCT` (0.25 × max)
