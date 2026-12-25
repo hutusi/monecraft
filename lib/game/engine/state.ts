@@ -4,6 +4,7 @@ import type { BossTracking } from "@/lib/game/bossTracking";
 import type { GameMode } from "@/lib/game/gameModes";
 import type { Difficulty } from "@/lib/game/difficulties";
 import type {
+  CraftingStation,
   DimensionId,
   EffectId,
   EnchantmentId,
@@ -85,7 +86,7 @@ export type PlayerState = {
   /** True while the advancements & statistics overlay is open. Session-only. */
   advancementsOpen: boolean;
   /** Crafting station whose recipes are unlocked while the inventory is open, or null. */
-  craftingStation: "furnace" | "villager" | "brewing" | "enchanting" | "anvil" | "grindstone" | null;
+  craftingStation: CraftingStation | null;
   /** The open villager's trade profession while a "villager" station is up, else null. Session-only. */
   activeVillagerProfession: Profession | null;
   /** Voxel index of the chest open in this player's inventory panel, or null. */
@@ -359,7 +360,7 @@ export type GameState = {
   /** True while the advancements & statistics overlay (L key) is open. Session-only. */
   advancementsOpen: boolean;
   /** Crafting station whose recipes (or the enchanting panel) are unlocked while the inventory is open, or null. */
-  craftingStation: "furnace" | "villager" | "brewing" | "enchanting" | "anvil" | "grindstone" | null;
+  craftingStation: CraftingStation | null;
   /** The open villager's trade profession while a "villager" station is up (gates which trades show + craft), else null. Session-only. */
   activeVillagerProfession: Profession | null;
   /** Chest contents (block-entities) keyed by the block's voxel index. */
@@ -563,7 +564,7 @@ export type GameSnapshot = {
   /** True during the sleep fade — drives the fade-to-black overlay. */
   sleeping: boolean;
   /** Open crafting station (gates smelting recipes, or opens the enchanting panel). */
-  craftingStation: "furnace" | "villager" | "brewing" | "enchanting" | "anvil" | "grindstone" | null;
+  craftingStation: CraftingStation | null;
   /** The open villager's profession (filters the Trading panel to its offers), or null. */
   activeVillagerProfession: Profession | null;
   /** Contents of the open chest, or null when no chest is open. */
@@ -637,7 +638,7 @@ export type GameEvent =
   | { type: "vehiclePlaceFailed" }
   | { type: "vehicleBoarded"; kind: VehicleKind }
   | { type: "detectorToggled"; on: boolean }
-  | { type: "openedStation"; station: "furnace" | "villager" | "brewing" | "enchanting" | "anvil" | "grindstone" }
+  | { type: "openedStation"; station: CraftingStation }
   | { type: "enchanted"; enchant: EnchantmentId }
   | { type: "anvilCombined" }
   | { type: "anvilRepaired" }

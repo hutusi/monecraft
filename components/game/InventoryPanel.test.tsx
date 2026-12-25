@@ -7,7 +7,7 @@ import { CONTAINER_SLOT_BASE } from "@/lib/game/engine/commands";
 import { createEmptyArmorEquipment, createEmptySlot, createSlot } from "@/lib/game/items";
 import { RECIPES } from "@/lib/game/recipes";
 import type { GameMode } from "@/lib/game/gameModes";
-import type { InventorySlot, Profession } from "@/lib/game/types";
+import type { CraftingStation, InventorySlot, Profession } from "@/lib/game/types";
 
 function makeInventory(...items: Array<[string, number] | null>): InventorySlot[] {
   const slots = Array.from({ length: INVENTORY_SLOTS }, () => createEmptySlot());
@@ -24,7 +24,7 @@ function renderPanel(overrides: Partial<Parameters<typeof InventoryPanel>[0]> = 
     selectedHotbarSlot: 0,
     hotbarSlots: HOTBAR_SLOTS,
     recipes: RECIPES,
-    craftingStation: null as "furnace" | "villager" | "enchanting" | "anvil" | "grindstone" | null,
+    craftingStation: null as CraftingStation | null,
     activeVillagerProfession: null as Profession | null,
     gameMode: "survival" as GameMode,
     container: null as InventorySlot[] | null,

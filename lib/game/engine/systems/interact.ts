@@ -17,7 +17,7 @@ import {
 } from "@/lib/game/config";
 import { adjustSlotCount, consumeToolDurability, countsById } from "@/lib/game/inventory";
 import { createEmptySlot, createSlot } from "@/lib/game/items";
-import type { MobKind } from "@/lib/game/types";
+import type { CraftingStation, MobKind } from "@/lib/game/types";
 import type { EmitGameEvent, GameState, PlayerState } from "../state";
 import { allEligiblePlayersSleeping } from "../players";
 import { findAimedMobIndex } from "./combat";
@@ -31,7 +31,8 @@ const scratchEye = new THREE.Vector3();
 const scratchDir = new THREE.Vector3();
 
 /** Blocks whose right-click runs a handler instead of placing the held block. */
-export type InteractiveKind = "bed" | "furnace" | "chest" | "door" | "brewing" | "enchanting" | "anvil" | "grindstone" | "lever" | "button";
+type StationBlockKind = Exclude<CraftingStation, "villager">;
+export type InteractiveKind = StationBlockKind | "bed" | "chest" | "door" | "lever" | "button";
 
 export const INTERACTIVE_BLOCKS: Partial<Record<BlockId, InteractiveKind>> = {
   [BlockId.Bed]: "bed",
@@ -63,13 +64,34 @@ export const INTERACTIVE_BLOCKS: Partial<Record<BlockId, InteractiveKind>> = {
   [BlockId.DoorWestOpenUpper]: "door"
 };
 
+type Interaction = (state: GameState, player: PlayerState, emit: EmitGameEvent, x: number, y: number, z: number) => boolean;
+
+const opens =
+  (station: StationBlockKind): Interaction =>
+  (_state, player, emit) =>
+    openStation(player, station, emit);
+
+/** What a right-click on each kind does. Exhaustive, so a new kind fails typecheck until it has a handler. */
+const INTERACTIONS: Record<InteractiveKind, Interaction> = {
+  bed: interactBed,
+  chest: interactChest,
+  door: (state, _player, emit, x, y, z) => interactDoor(state, emit, x, y, z),
+  lever: (state, _player, emit, x, y, z) => toggleLever(state, emit, x, y, z),
+  button: (state, _player, emit, x, y, z) => pressButton(state, emit, x, y, z),
+  furnace: opens("furnace"),
+  brewing: opens("brewing"),
+  enchanting: opens("enchanting"),
+  anvil: opens("anvil"),
+  grindstone: opens("grindstone")
+};
+
 /**
  * Right-click "use" on the aimed block. Returns true when the click was an
  * interaction (consumed — the caller must NOT then place a block), false when
  * the aimed block has no behavior and placement should proceed.
  *
  * This is the shared hook future interactive blocks (furnace, …) plug into:
- * add a `BlockId → kind` entry and a branch below.
+ * add a `BlockId → kind` entry and its handler in INTERACTIONS.
  */
 export function tryInteractBlock(state: GameState, player: PlayerState, emit: EmitGameEvent): boolean {
   const { world } = state;
@@ -82,17 +104,7 @@ export function tryInteractBlock(state: GameState, player: PlayerState, emit: Em
   const kind = INTERACTIVE_BLOCKS[block];
   if (!kind) return false;
 
-  if (kind === "bed") return interactBed(state, player, emit, result.hit.x, result.hit.y, result.hit.z);
-  if (kind === "furnace") return interactFurnace(player, emit);
-  if (kind === "brewing") return interactBrewingStand(player, emit);
-  if (kind === "enchanting") return interactEnchantingTable(player, emit);
-  if (kind === "anvil") return interactAnvil(player, emit);
-  if (kind === "grindstone") return interactGrindstone(player, emit);
-  if (kind === "chest") return interactChest(state, player, emit, result.hit.x, result.hit.y, result.hit.z);
-  if (kind === "door") return interactDoor(state, emit, result.hit.x, result.hit.y, result.hit.z);
-  if (kind === "lever") return toggleLever(state, emit, result.hit.x, result.hit.y, result.hit.z);
-  if (kind === "button") return pressButton(state, emit, result.hit.x, result.hit.y, result.hit.z);
-  return false;
+  return INTERACTIONS[kind](state, player, emit, result.hit.x, result.hit.y, result.hit.z);
 }
 
 function interactDoor(state: GameState, emit: EmitGameEvent, x: number, y: number, z: number): boolean {
@@ -210,43 +222,11 @@ export function tryToggleSitPet(state: GameState, player: PlayerState, emit: Emi
   return true;
 }
 
-/** Opens the inventory in furnace mode so its smelting recipes unlock. */
-function interactFurnace(player: PlayerState, emit: EmitGameEvent): boolean {
+/** Opens the inventory in a station's mode, which unlocks that station's recipes or panel. */
+function openStation(player: PlayerState, station: CraftingStation, emit: EmitGameEvent): true {
   player.inventoryOpen = true;
-  player.craftingStation = "furnace";
-  emit({ type: "openedStation", station: "furnace" });
-  return true;
-}
-
-/** Opens the inventory in brewing mode so its potion recipes unlock. */
-function interactBrewingStand(player: PlayerState, emit: EmitGameEvent): boolean {
-  player.inventoryOpen = true;
-  player.craftingStation = "brewing";
-  emit({ type: "openedStation", station: "brewing" });
-  return true;
-}
-
-/** Opens the inventory in enchanting mode so the enchanting panel unlocks. */
-function interactEnchantingTable(player: PlayerState, emit: EmitGameEvent): boolean {
-  player.inventoryOpen = true;
-  player.craftingStation = "enchanting";
-  emit({ type: "openedStation", station: "enchanting" });
-  return true;
-}
-
-/** Opens the inventory in anvil mode so the repair/combine/rename panel unlocks. */
-function interactAnvil(player: PlayerState, emit: EmitGameEvent): boolean {
-  player.inventoryOpen = true;
-  player.craftingStation = "anvil";
-  emit({ type: "openedStation", station: "anvil" });
-  return true;
-}
-
-/** Opens the inventory in grindstone mode so the disenchant panel unlocks. */
-function interactGrindstone(player: PlayerState, emit: EmitGameEvent): boolean {
-  player.inventoryOpen = true;
-  player.craftingStation = "grindstone";
-  emit({ type: "openedStation", station: "grindstone" });
+  player.craftingStation = station;
+  emit({ type: "openedStation", station });
   return true;
 }
 
@@ -260,13 +240,10 @@ export function tryTradeAimedVillager(state: GameState, player: PlayerState, emi
   const index = findAimedMobIndex(state, player);
   const mob = index < 0 ? null : state.mobs[index];
   if (!mob || mob.kind !== "villager") return false;
-  player.inventoryOpen = true;
-  player.craftingStation = "villager";
   // The open villager's profession filters the Trading panel to its offers and
   // gates which trades the craft command will accept.
   player.activeVillagerProfession = mob.profession ?? null;
-  emit({ type: "openedStation", station: "villager" });
-  return true;
+  return openStation(player, "villager", emit);
 }
 
 /** Sleep in a bed: only at night, only when no hostile is near. Sets the respawn point. */
