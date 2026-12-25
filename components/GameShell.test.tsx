@@ -30,6 +30,7 @@ describe("a cloud-linked world whose local copy can't be read", () => {
     requests = [];
     globalThis.fetch = (async (url: string, init?: RequestInit) => {
       requests.push(`${init?.method ?? "GET"} ${url}`);
+      await Bun.sleep(20); // as in life, the answer is not there yet when the request is
       const cloudSave = { version: 18, seed: 7, changes: [], players: [] };
       return new Response((await gzipJson(cloudSave)) as BodyInit, { headers: { "x-save-revision": "4" } });
     }) as unknown as typeof fetch;
@@ -65,15 +66,15 @@ describe("a cloud-linked world whose local copy can't be read", () => {
 
     // Now it reads as empty for real: the cloud copy comes down first.
     await user.click(screen.getByRole("button", { name: "Try again" }));
-    await waitFor(() => expect(requests).toContain("GET /api/worlds/c1/save"));
-    expect(worldSaves.write).toHaveBeenCalledTimes(1);
+    await waitFor(() => expect(worldSaves.write).toHaveBeenCalledTimes(1));
+    expect(requests).toEqual(["GET /api/worlds/c1/save"]);
   });
 
   test("resumed after a reload, it asks the cloud instead of trusting an empty second read", async () => {
     writeSessionPointer({ profileId: "p1", worldId: "w1" });
     read.mockRejectedValueOnce(new Error("storage hiccup"));
     render(<GameShell />);
-    await waitFor(() => expect(requests).toContain("GET /api/worlds/c1/save"));
-    expect(worldSaves.write).toHaveBeenCalledTimes(1);
+    await waitFor(() => expect(worldSaves.write).toHaveBeenCalledTimes(1));
+    expect(requests).toEqual(["GET /api/worlds/c1/save"]);
   });
 });
