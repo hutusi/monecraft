@@ -673,4 +673,4 @@ export type GameEvent =
  */
 export type AttributedGameEvent = GameEvent & { playerId?: PlayerId };
 
-export type EmitGameEvent = (event: GameEvent) => void;
+export type EmitGameEvent = (event: GameEvent, actorId?: PlayerId) => void;

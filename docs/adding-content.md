@@ -34,7 +34,7 @@ Step-by-step recipes for extending the game. See [architecture.md](architecture.
 
 ## A new mob drop
 
-- Mob loot lives in `lib/game/mobLoot.ts`: add or edit the `MOB_DROPS[kind]` entries (`{ itemId, min, max, chance? }`). `rollMobDrops` is the single roll, called once from `GameEngine.removeMobAt` for every death (combat kills and daylight burns alike), so there is nothing else to wire.
+- Mob loot lives in `lib/game/mobLoot.ts`: add or edit the `MOB_DROPS[kind]` entries (`{ itemId, min, max, chance? }`). `rollMobDrops` is the single roll, called once from `defeatMob` (`systems/mobLifecycle.ts`) for every death (combat kills and daylight burns alike), so there is nothing else to wire.
 - Every `itemId` must exist in `ITEM_DEFS`; `lib/game/mobLoot.test.ts` enforces that and the count bounds.
 
 ## A new mob

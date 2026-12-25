@@ -21,9 +21,7 @@ import {
   ANVIL_COMBINE_COST_LEVELS,
   ANVIL_RENAME_COST_LEVELS,
   ANVIL_REPAIR_COST_LEVELS,
-  BABY_SCALE,
   BOSS_HP,
-  BOSS_SUMMON_RADIUS,
   DAY_CYCLE_SECONDS,
   FLY_SPEED,
   GRAVITY,
@@ -34,14 +32,10 @@ import {
   MAX_HEARTS,
   MAX_OXYGEN,
   MINE_REACH,
-  PET_FIGHT_RANGE,
-  PET_TAMED_HP,
   POISON_DURATION,
   POISON_FLOOR_HP,
   PLAYER_HALF_WIDTH,
   PLAYER_HEIGHT,
-  RAID_TRIGGER_DISTANCE,
-  RAID_WAVE_COUNT,
   RENDER_RADIUS,
   ROTTEN_FLESH_POISON_CHANCE,
   SLEEP_FADE_SECONDS,
@@ -101,9 +95,7 @@ import {
 import { canEditBlocks, canInteract, isGameMode, isNoclip, type GameMode } from "@/lib/game/gameModes";
 import { hostilesSpawn, isDifficulty, type Difficulty } from "@/lib/game/difficulties";
 import { createNetherFloorYAt, createSurfaceYAt, findWorldSpawn, randomLandPointNear, type SurfaceYAtFn } from "@/lib/game/spawn";
-import { rollMobDrops } from "@/lib/game/mobLoot";
-import { MOB_TEMPLATES, mobHalfHeight } from "@/lib/game/mobs";
-import type { DimensionId, DimensionSection, InventorySlot, SaveData, SavedMob, SavedPlayer } from "@/lib/game/types";
+import type { DimensionId, DimensionSection, InventorySlot, SaveData, SavedPlayer } from "@/lib/game/types";
 import { createBlockChangeTracker, type DetailedEdit } from "./blockChanges";
 import { CONTAINER_SLOT_BASE, type Command } from "./commands";
 import {
@@ -135,8 +127,7 @@ import { applyDamageWithArmor, applyNonLethalDamage, applyUnmitigatedDamage, tic
 import { landingDamage, lookDirection, playerEye, tickPlayerMotion, type MoveTickResult } from "./systems/playerMotion";
 import { restoreHunger, tickHungerDrain, tickHealthRegen, tickLavaExposure, tickOxygen, tickStarvation, tickWaterExposure } from "./systems/playerStats";
 import { addEffect, clearEffects, EFFECT_ORDER, hasEffect, jumpBoostBonus, speedMultiplier, strengthBonus, tickStatusEffects } from "./systems/statusEffects";
-import { awardXp, spendXpLevels, xpLevel, xpProgress } from "./systems/xp";
-import { xpForMob } from "@/lib/game/mobXp";
+import { spendXpLevels, xpLevel, xpProgress } from "./systems/xp";
 import { applyEnchant, canEnchant, knockbackBonus, lootingLevel, sharpnessBonus } from "@/lib/game/enchantments";
 import { placeSelectedBlock, resetMining, tickMining } from "./systems/mining";
 import {
@@ -159,11 +150,11 @@ import { createRedstoneState, seedRedstoneCells, tickRedstone } from "./systems/
 import { tickProjectiles } from "./systems/projectileAI";
 import { tickRandomBlocks } from "./systems/randomTicks";
 import { tickBreeding } from "./systems/breeding";
-import { startRaid, tickRaid } from "./systems/raid";
+import { trySummonBoss } from "./systems/boss";
+import { defeatMob, despawnHostiles, restorePersistedMobs } from "./systems/mobLifecycle";
+import { tickRaid, trySoundHorn } from "./systems/raid";
 import {
   assignVillagerProfessions,
-  pushMob,
-  spawnBoss,
   spawnInitialMobs,
   spawnMobGroup,
   spawnVillageResidents,
@@ -427,7 +418,7 @@ export class GameEngine {
       this.state.lootedWorldgenChests = new Set(readLootedChests(section));
       // Restore persisted mobs (tamed pets) BEFORE spawnInitialMobs seeds the
       // fungible population, so the world stays alive and pets simply pre-exist.
-      this.restorePersistedMobs(restoreMobs(section));
+      restorePersistedMobs(this.state, restoreMobs(section), this.rng, this.surfaceYAt);
       for (const vehicle of restoreVehicles(section)) {
         restoreVehicle(this.state, vehicle.kind, vehicle.x, vehicle.y, vehicle.z, vehicle.yaw);
       }
@@ -997,8 +988,8 @@ export class GameEngine {
         // (routeDispatch sends it up), so no client-owned pose fights it.
         if (tryBoardAimedVehicle(state, player, this.emit)) break;
         if (tryInteractBlock(state, player, this.emit)) break;
-        if (this.trySummonBoss(player)) break;
-        if (this.tryStartRaid(player)) break;
+        if (trySummonBoss(state, player, this.emit, this.rng, this.surfaceYAt)) break;
+        if (trySoundHorn(state, player, this.emit)) break;
         if (tryFish(state, player, this.emit, this.rng)) break;
         if (tryPlaceVehicle(state, player, this.emit)) break;
         // Portal ignition is single-player only for now: a replica routes this
@@ -1495,124 +1486,10 @@ export class GameEngine {
     this.emit({ type: "gameOver" }, player.id);
   }
 
-  /**
-   * Rebuilds the live MobState for each validated SavedMob: re-grounds onto the
-   * current surface (the world may have changed since the save), assigns a fresh
-   * id via pushMob, then restores the persisted hp/faction/owner/sit/baby state.
-   * hp is clamped to the kind's template max — owned pets get a generous ceiling,
-   * since a tamed pet's hp can exceed the wild template (refined when companions land).
-   */
-  private restorePersistedMobs(saved: SavedMob[]): void {
-    for (const m of saved) {
-      const ground = this.surfaceYAt(m.x, m.z);
-      const hostile = m.faction === "hostile" || m.faction === "raider";
-      pushMob(this.state, m.kind, hostile, m.x, ground, m.z, this.rng);
-      const mob = this.state.mobs[this.state.mobs.length - 1];
-      mob.faction = m.faction;
-      // A tamed pet's hp/detectRange exceed its wild template — restore the pet
-      // ceiling and fight range so it stays a healthy, fighting ally.
-      if (m.owner != null) {
-        mob.owner = m.owner;
-        mob.hp = Math.min(m.hp, PET_TAMED_HP);
-        mob.detectRange = PET_FIGHT_RANGE;
-      } else {
-        mob.hp = Math.min(m.hp, MOB_TEMPLATES[m.kind].hp);
-      }
-      if (m.sitting) mob.sitting = true;
-      if (m.profession) mob.profession = m.profession;
-      if (m.ageTimer && m.ageTimer > 0) {
-        mob.ageTimer = m.ageTimer;
-        mob.halfHeight = mobHalfHeight(m.kind) * BABY_SCALE;
-        mob.position.y = ground + mob.halfHeight; // re-center on the shrunk height so a baby doesn't float
-      }
-    }
-  }
-
-  // `credit` (default true) gates loot + XP to the player: player/arrow/spear/
-  // explosion kills credit; the mobAI sweep passes the victim's faction so a pet's
-  // kill still feeds you, but a slain villager or pet yields nothing.
+  /** defeatMob, bound to this world: how every system that kills a mob takes it out of play. */
   private removeMobAt = (index: number, lootingLevel = 0, credit = true, creditTo?: PlayerState): void => {
-    const state = this.state;
-    const mob = state.mobs[index];
-    state.mobs.splice(index, 1);
-    // The killer: an explicit creditTo, else the player who last damaged this mob
-    // (melee/arrow/spear/pet-bite, tracked on the mob so even a sweep death — burn,
-    // explosion — credits them), else the primary. Loot, XP, and the kill's
-    // progression all follow them. A playerless room with no killer credits nobody.
-    const killer = creditTo ?? (mob.lastHitByPlayer !== undefined ? state.players.get(mob.lastHitByPlayer) : undefined);
-    const receiver = killer ?? state.players.get(state.primaryPlayerId) ?? null;
-    // Babies drop nothing — only grown animals yield loot. `lootingLevel` is the
-    // *killing* melee weapon's Looting (forwarded by tryAttackMob); indirect kills
-    // (arrows, thrown spears, explosions) pass 0, since Looting is a melee enchant.
-    const drops = credit && receiver && mob.ageTimer <= 0 ? rollMobDrops(mob.kind, this.rng, lootingLevel) : [];
-    if (receiver) {
-      for (const drop of drops) {
-        receiver.inventory = inv.adjustSlotCount(receiver.inventory, drop.itemId, drop.count) ?? receiver.inventory;
-      }
-      // XP on kill, baby-gated like drops; the boss pays a jackpot.
-      if (credit && mob.ageTimer <= 0) awardXp(receiver, xpForMob(mob.kind), this.emit);
-    }
-    // Attribute the death (and its "Monster Hunter"/"Dragon Slayer" progression)
-    // to the killer so each co-op player earns their own kills.
-    this.emit({ type: "mobDied", kind: mob.kind, x: mob.position.x, y: mob.position.y, z: mob.position.z }, receiver?.id);
-    // Drops land straight in inventory (no ground item), so announce them.
-    if (drops.length > 0) this.emit({ type: "pickedUp", items: drops }, receiver?.id);
-    // Defeating the boss is the win condition — fire the one-shot victory.
-    if (mob.kind === "boss") {
-      state.victory = true;
-      this.emit({ type: "bossDefeated", x: mob.position.x, y: mob.position.y, z: mob.position.z }, receiver?.id);
-    }
+    defeatMob(this.state, index, { lootingLevel, credit, creditTo }, this.rng, this.emit);
   };
-
-  /**
-   * Summons the boss from a held Cursed Totem at a seeded land point near the
-   * player, consuming the totem. Refuses (keeping the totem) when a boss already
-   * walks. Returns true when the click was consumed.
-   */
-  private trySummonBoss(player: PlayerState): boolean {
-    const state = this.state;
-    const slot = player.inventory[player.selectedSlot];
-    if (slot?.id !== "boss_summoner" || slot.count <= 0) return false;
-    if (state.mobs.some((mob) => mob.kind === "boss")) {
-      this.emit({ type: "summonFailed" });
-      return true;
-    }
-    const point = randomLandPointNear(state.world, this.surfaceYAt, player.position.x, player.position.z, BOSS_SUMMON_RADIUS, this.rng);
-    spawnBoss(state, point.x, point.y, point.z, this.rng);
-    player.inventory = inv.adjustSlotCount(player.inventory, "boss_summoner", -1, player.selectedSlot) ?? player.inventory;
-    this.emit({ type: "bossSummoned", x: point.x, y: point.y, z: point.z });
-    return true;
-  }
-
-  /**
-   * Sounds a held Ominous Horn at the nearest village (within RAID_TRIGGER_DISTANCE)
-   * to start a raid, consuming the horn. Refuses (keeping it) when a raid is already
-   * running; does nothing (returns false, so placement falls through) when no village
-   * is in range or the difficulty is Peaceful.
-   */
-  private tryStartRaid(player: PlayerState): boolean {
-    const state = this.state;
-    const slot = player.inventory[player.selectedSlot];
-    if (slot?.id !== "ominous_horn" || slot.count <= 0) return false;
-    if (state.raid) {
-      this.emit({ type: "raidFailed" });
-      return true;
-    }
-    const { x, z } = player.position;
-    let nearest: { x: number; z: number } | null = null;
-    let bestSq = RAID_TRIGGER_DISTANCE * RAID_TRIGGER_DISTANCE;
-    for (const site of state.villageSites) {
-      const d = (site.x - x) * (site.x - x) + (site.z - z) * (site.z - z);
-      if (d < bestSq) {
-        bestSq = d;
-        nearest = site;
-      }
-    }
-    if (!nearest || !startRaid(state, nearest.x, nearest.z)) return false;
-    player.inventory = inv.adjustSlotCount(player.inventory, "ominous_horn", -1, player.selectedSlot) ?? player.inventory;
-    this.emit({ type: "raidStarted", totalWaves: RAID_WAVE_COUNT });
-    return true;
-  }
 
   private get mobTickDeps() {
     return {
@@ -1682,20 +1559,7 @@ export class GameEngine {
     if (!isDifficulty(next) || next === state.difficulty) return;
     state.difficulty = next;
     for (const p of state.players.values()) p.timers.starvationTimer = 0;
-    if (!hostilesSpawn(next)) this.despawnHostiles();
-  }
-
-  /**
-   * Silently removes every hostile mob (the Peaceful switch). A plain splice — not
-   * removeMobAt — so there is no loot, no XP, and no false boss victory; the
-   * renderer drops the orphaned models when it reconciles state.mobs by id.
-   * Descends so the splices don't shift the indices still to be visited.
-   */
-  private despawnHostiles(): void {
-    const mobs = this.state.mobs;
-    for (let i = mobs.length - 1; i >= 0; i -= 1) {
-      if (mobs[i].hostile) mobs.splice(i, 1);
-    }
+    if (!hostilesSpawn(next)) despawnHostiles(state);
   }
 
   private forceUnstuck(player: PlayerState): void {
