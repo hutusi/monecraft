@@ -187,8 +187,6 @@ export class Room {
   private tickCount = 0;
   /** Consecutive ticks that threw (see guardedTick). */
   private failedTicks = 0;
-  /** Set by abandon(): this room's state must never be stored again. */
-  private abandoned = false;
   /**
    * Marks state a store must not miss. It is NOT the whole trigger: an occupied
    * room persists on the interval regardless (see tick()), because only five
@@ -198,6 +196,8 @@ export class Room {
   /** The in-flight store, and whether one more is owed after it. See persist(). */
   private storing: Promise<void> | null = null;
   private storeAgain = false;
+  /** A store was refused while ticks were failing: made up for after the next good one. */
+  private storeOwed = false;
   /**
    * The nether's world half from an evicted shard, re-emitted by composeSave
    * until a new shard (whose boot save carries it) supersedes it. The
@@ -420,6 +420,7 @@ export class Room {
     try {
       this.tick(dt);
       this.failedTicks = 0;
+      if (this.storeOwed) this.persistInBackground();
     } catch (error) {
       this.failedTicks += 1;
       if (this.failedTicks === 1) console.error(`room ${this.worldId} tick ${this.tickCount} failed:`, error);
@@ -699,6 +700,9 @@ export class Room {
    * live room — but there the room is empty, so there is nothing to quiesce.)
    */
   async shutdown(): Promise<void> {
+    // One more tick decides whether a failure just now was a hiccup, or everyone
+    // here would lose the minute since the last save to it.
+    if (this.failedTicks > 0) this.guardedTick(TICK_SECONDS, () => {});
     this.stop();
     await this.persist();
   }
@@ -712,12 +716,11 @@ export class Room {
 
   /**
    * Stops for good without a final save: the simulation is broken, so its state
-   * isn't worth keeping. A store already under way was composed before that and
-   * is left to finish; this resolves once it has, because until then the
-   * database still holds the older world. No other store starts.
+   * isn't worth keeping, and refuseWhileFailing sees to that. A store already
+   * under way was composed before that and is left to finish; this resolves once
+   * it has, because until then the database still holds the older world.
    */
   async abandon(code: number, reason: string): Promise<void> {
-    this.abandoned = true;
     const storing = this.storing;
     try {
       this.stop(code, reason);
@@ -735,20 +738,21 @@ export class Room {
    * that lands. A request made mid-store queues exactly one follow-up (a third
    * would compose the same state again), so the awaited promise always resolves
    * on a store that saw the caller's state. That is what lets shutdown() await
-   * this and be sure the final state is down.
+   * this and be sure the final state is down. Rejects when there was no such
+   * store: the write failed, or ticks are failing (see refuseWhileFailing).
    */
   async persist(): Promise<void> {
-    if (this.abandoned) return;
     if (this.storing) {
       this.storeAgain = true;
       return this.storing;
     }
+    this.refuseWhileFailing(); // before this counts as a store others can join
     this.storing = (async () => {
       try {
         do {
           this.storeAgain = false;
           await this.storeOnce();
-        } while (this.storeAgain && !this.abandoned);
+        } while (this.storeAgain);
       } finally {
         this.storing = null;
       }
@@ -756,12 +760,32 @@ export class Room {
     return this.storing;
   }
 
+  private persistInBackground(): void {
+    void this.persist().catch((err) => console.error(`room ${this.worldId} persist failed:`, err));
+  }
+
+  /**
+   * Bars every store from the first tick that throws until one works again: the
+   * state may be half-way through a change, and storing that would replace a
+   * save known to be good. Retiring the room only comes 20 ticks in, long enough
+   * for a queued store or a shutdown to slip through. A refused store is owed,
+   * not dropped: the interval one runs inside a tick, so in a world where every
+   * other tick fails it would be refused each time.
+   */
+  private refuseWhileFailing(): void {
+    if (this.failedTicks === 0) return;
+    this.storeOwed = true;
+    throw new Error("the simulation is failing; keeping the last save");
+  }
+
   /** One store of the full world (every shard's half, live players merged with offline slices). */
   private async storeOnce(): Promise<void> {
+    this.refuseWhileFailing(); // again: a queued store starts long after it was asked for
     const save = this.composeSave();
     for (const [id, saved] of this.offlinePlayers) {
       if (!save.players.some((p) => p.id === id)) save.players.push(saved);
     }
+    this.storeOwed = false;
     // Clear against the snapshot we just took, not against whatever is true when
     // the write returns: a mutation landing mid-write must survive as dirty, or
     // clearing here would swallow it until the next unrelated block edit.
@@ -900,7 +924,7 @@ export class Room {
       // Report, don't drop: occupied rooms persist EVERY interval, so a DB outage
       // would otherwise emit an unhandled rejection each minute on the shared
       // process. storeOnce already re-marked the room dirty for the next retry.
-      void this.persist().catch((err) => console.error(`room ${this.worldId} interval persist failed:`, err));
+      this.persistInBackground();
     }
     this.sweepNetherShard();
     this.slowestTickMs = Math.max(this.slowestTickMs * 0.99, this.now() - started);

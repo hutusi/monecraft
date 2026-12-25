@@ -1,4 +1,4 @@
-import { describe, expect, test } from "bun:test";
+import { describe, expect, spyOn, test } from "bun:test";
 import * as THREE from "three";
 import { PROTOCOL_VERSION, type ServerMessage, type WorldSync } from "@/lib/net/protocol";
 import { gunzipWorldSync } from "@/lib/net/codec";
@@ -123,6 +123,85 @@ describe("room lifecycle", () => {
     for (const p of tickB!.pp) {
       expect(p.x).toBe(Math.round(p.x * 100) / 100);
       expect(p.yaw).toBe(Math.round(p.yaw * 1000) / 1000);
+    }
+  });
+
+  test("while ticks fail nothing is saved, not even by a shutdown; the first good one ends that", async () => {
+    const { room, persistence } = await makeRoom("w-doubt");
+    const tick = () => (room as unknown as { guardedTick(dt: number, onFault: () => void): void }).guardedTick(0.05, () => {});
+    const { blockChanges } = room.engine.state;
+    const cell = (x: number) => room.engine.state.world.index(x, 140, 10);
+    const stored = async () => (await parseSaveBlob(persistence.blobs.get("w-doubt")!)).changes.map(([idx]) => idx);
+    const store = persistence.storeWorld.bind(persistence);
+    let release = () => {};
+    persistence.storeWorld = async (...args) => {
+      await new Promise<void>((resolve) => (release = resolve));
+      return store(...args);
+    };
+    const logged = spyOn(console, "error").mockImplementation(() => {});
+    try {
+      blockChanges.set(10, 140, 10, 1);
+      void room.persist().catch(() => {});
+      const queued = room.persist(); // owed once the first lands
+      const step = room.engine.step.bind(room.engine);
+      const failing = () => {
+        blockChanges.set(11, 140, 10, 1); // half of a change…
+        throw new Error("poisoned state"); // …and never the other half
+      };
+      room.engine.step = failing;
+      for (let i = 0; i < 3; i += 1) tick(); // far from the 20 that retire a room
+      persistence.storeWorld = store;
+      release();
+      await expect(queued).rejects.toThrow("simulation is failing"); // told, not left to believe it was saved
+      expect(await stored()).toEqual([cell(10)]);
+
+      room.engine.step = step;
+      tick();
+      await Bun.sleep(5);
+      expect(await stored()).toEqual([cell(10), cell(11)]); // the refused store was made up for
+
+      room.engine.step = failing;
+      tick();
+      blockChanges.set(12, 140, 10, 1);
+      await expect(room.shutdown()).rejects.toThrow("simulation is failing");
+      expect(await stored()).toEqual([cell(10), cell(11)]);
+    } finally {
+      logged.mockRestore();
+    }
+  });
+
+  test("a world where every other tick fails still gets saved, on the interval and at shutdown", async () => {
+    const { room, persistence } = await makeRoom("w-limping");
+    const inner = room as unknown as { tickCount: number; guardedTick(dt: number, onFault: () => void): void };
+    const tick = () => inner.guardedTick(0.05, () => {});
+    let stores = 0;
+    const store = persistence.storeWorld.bind(persistence);
+    persistence.storeWorld = (...args) => {
+      stores += 1;
+      return store(...args);
+    };
+    const step = room.engine.step.bind(room.engine);
+    let calls = 0;
+    room.engine.step = (dt) => {
+      calls += 1;
+      if (calls % 2 === 1) throw new Error("hiccup");
+      step(dt);
+    };
+    const logged = spyOn(console, "error").mockImplementation(() => {});
+    try {
+      await room.join(claimsFor("alice", "w-limping"), fakeSink());
+      inner.tickCount = 20 * 60 - 2;
+      tick(); // fails, right before…
+      tick(); // …the interval one
+      await Bun.sleep(5);
+      expect(stores).toBe(1);
+
+      tick(); // fails, and then the server is told to stop
+      await room.shutdown();
+      expect(stores).toBeGreaterThan(1);
+      expect((await parseSaveBlob(persistence.blobs.get("w-limping")!)).players.map((player) => player.id)).toEqual(["alice"]);
+    } finally {
+      logged.mockRestore();
     }
   });
 

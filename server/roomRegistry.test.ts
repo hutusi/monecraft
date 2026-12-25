@@ -271,7 +271,7 @@ describe("RoomRegistry", () => {
       await Bun.sleep(20);
       expect(loads).toBe(0); // still waiting for the write
       release();
-      await Promise.all([saving, oneMore]);
+      await Promise.allSettled([saving, oneMore]);
       const { world } = (await rejoined)!.engine.state;
       expect(world.get(10, 140, 10)).toBe(BlockId.Stone);
       expect(world.get(11, 140, 10)).toBe(BlockId.Air);
