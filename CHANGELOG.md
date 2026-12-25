@@ -23,6 +23,7 @@ All notable changes to this project are documented in this file.
 - **Dying closes the panel you had open**, in single-player too, and so does someone breaking or blowing up the chest you are looking into.
 - **What happens to a friend no longer happens on your screen**: in online worlds everyone nearby received each player's private messages, so a friend dying or opening a chest could free your cursor and show you their notice, and you heard them eat as if it were you.
 - **A friend's respawn leaves your thrown spears alone**: it used to delete every spear in flight or stuck in the ground.
+- **Face masks and neck protection can be taken off in online worlds**: the server ignored the request.
 - **Only a pet's owner can tell it to sit or stand**: in online worlds anyone could.
 - **Invite pages are readable again**: "You're invited to …" was black text on a nearly black page. Links that look like buttons are also centered and no longer underlined.
 - **Sign-in errors are readable**: messages like a wrong password were pale pink on light gray, and the field labels white on light gray.

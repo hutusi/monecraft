@@ -1,7 +1,8 @@
 import type { Command } from "@/lib/game/engine/commands";
 import type { GameEvent, PlayerState } from "@/lib/game/engine/state";
 import { ENCHANTMENT_DEFS } from "@/lib/game/enchantments";
-import type { DimensionId, EnchantmentId, SavedContainer, SavedMob, SavedPlayer, SavedStat } from "@/lib/game/types";
+import { ARMOR_SLOTS } from "@/lib/game/items";
+import type { ArmorSlot, DimensionId, EnchantmentId, SavedContainer, SavedMob, SavedPlayer, SavedStat } from "@/lib/game/types";
 
 /**
  * The client↔game-server wire protocol. Versioned as a whole: a client built
@@ -309,7 +310,7 @@ export function readCommand(v: unknown): Command | null {
     case "toggleEquipArmor":
       return isNum(c.index) ? { type: "toggleEquipArmor", index: Math.floor(c.index) } : null;
     case "unequipArmor":
-      return c.slot === "helmet" || c.slot === "chestplate" || c.slot === "leggings" || c.slot === "boots" ? { type: "unequipArmor", slot: c.slot } : null;
+      return ARMOR_SLOTS.includes(c.slot as ArmorSlot) ? { type: "unequipArmor", slot: c.slot as ArmorSlot } : null;
     case "anvilRename":
       return isStr(c.name) ? { type: "anvilRename", name: c.name.slice(0, 64) } : null;
     case "enchant":

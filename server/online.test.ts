@@ -4,7 +4,7 @@ import { CHEST_SLOTS, EYE_HEIGHT } from "@/lib/game/config";
 import { CONTAINER_SLOT_BASE } from "@/lib/game/engine/commands";
 import { EVENT_SCOPE } from "@/lib/game/engine/eventScope";
 import { pushMob } from "@/lib/game/engine/systems/spawnDirector";
-import { createEmptySlot, createSlot } from "@/lib/game/items";
+import { ARMOR_SLOTS, createEmptySlot, createSlot, ITEM_DEFS } from "@/lib/game/items";
 import { TRADES, tradeProfession } from "@/lib/game/trades";
 import type { InventorySlot } from "@/lib/game/types";
 import { drainEvents, openOnlineRoom, tickRoom, type OnlinePlayer, type OnlineRoom } from "./testSupport";
@@ -353,5 +353,19 @@ describe("one player's doings leave the others alone", () => {
     expect(wolf.sitting ?? false).toBe(false);
     online.room.engine.dispatch({ type: "placeBlock" }, "alice");
     expect(wolf.sitting).toBe(true);
+  });
+
+  test("every worn piece comes off, whatever slot it is in", async () => {
+    online = await openOnlineRoom();
+    const alice = await online.join("alice", "owner");
+    for (const slot of ARMOR_SLOTS) {
+      const piece = ITEM_DEFS.find((item) => item.armorSlot === slot)!;
+      alice.there.equippedArmor = { ...alice.there.equippedArmor, [slot]: createSlot(piece.id, 1) };
+    }
+    await online.exchange();
+    expect(ARMOR_SLOTS.every((slot) => alice.here.equippedArmor[slot] !== null)).toBe(true);
+    for (const slot of ARMOR_SLOTS) alice.session.dispatch({ type: "unequipArmor", slot });
+    await online.exchange();
+    expect(ARMOR_SLOTS.filter((slot) => alice.here.equippedArmor[slot] !== null)).toEqual([]);
   });
 });
