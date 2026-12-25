@@ -1,0 +1,29 @@
+{
+  "cli_version": "0.7.5",
+  "checkpoint_id": "9b54307d43c0",
+  "strategy": "manual-commit",
+  "branch": "refactor/session-and-room",
+  "checkpoints_count": 0,
+  "files_touched": [
+    "docs/architecture.md",
+    "server/dimensionShard.ts",
+    "server/dimensionShards.ts",
+    "server/room.test.ts",
+    "server/room.ts"
+  ],
+  "sessions": [
+    {
+      "metadata": "/9b/54307d43c0/0/metadata.json",
+      "transcript": "/9b/54307d43c0/0/full.jsonl",
+      "content_hash": "/9b/54307d43c0/0/content_hash.txt",
+      "prompt": "/9b/54307d43c0/0/prompt.txt"
+    }
+  ],
+  "token_usage": {
+    "input_tokens": 10,
+    "cache_creation_tokens": 22053,
+    "cache_read_tokens": 1495315,
+    "output_tokens": 14741,
+    "api_call_count": 5
+  }
+}
