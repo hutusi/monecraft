@@ -1,0 +1,27 @@
+{
+  "cli_version": "0.7.5",
+  "checkpoint_id": "30855a87c9e2",
+  "strategy": "manual-commit",
+  "branch": "refactor/engine-split",
+  "checkpoints_count": 0,
+  "files_touched": [
+    "docs/adding-content.md",
+    "lib/game/engine/GameEngine.ts",
+    "lib/game/engine/snapshot.ts"
+  ],
+  "sessions": [
+    {
+      "metadata": "/30/855a87c9e2/0/metadata.json",
+      "transcript": "/30/855a87c9e2/0/full.jsonl",
+      "content_hash": "/30/855a87c9e2/0/content_hash.txt",
+      "prompt": ""
+    }
+  ],
+  "token_usage": {
+    "input_tokens": 4,
+    "cache_creation_tokens": 6711,
+    "cache_read_tokens": 662346,
+    "output_tokens": 3088,
+    "api_call_count": 2
+  }
+}
