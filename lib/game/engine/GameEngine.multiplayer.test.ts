@@ -29,6 +29,15 @@ function calm(engine: GameEngine): void {
 }
 
 describe("players map", () => {
+  test("state.timers reads and writes every one of the primary player's timers", () => {
+    const { state } = makeEngine();
+    for (const key of Object.keys(state.player.timers) as Array<keyof typeof state.player.timers>) {
+      expect([key, state.timers[key]]).toEqual([key, state.player.timers[key]]);
+    }
+    state.timers.portalLatched = true;
+    expect(state.player.timers.portalLatched).toBe(true);
+  });
+
   test("a player who joins the nether with no saved place starts in a cavern, not on the roof", () => {
     const engine = new GameEngine({
       seed: 1337,

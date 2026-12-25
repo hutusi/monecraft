@@ -51,26 +51,6 @@ const PLAYER_ALIAS_KEYS = [
   "openContainerIndex"
 ] as const satisfies ReadonlyArray<keyof PlayerState & keyof GameState>;
 
-/** PlayerTimers keys aliased onto state.timers (world timers stay real properties there). */
-const PLAYER_TIMER_KEYS = [
-  "voidTimer",
-  "regenTimer",
-  "waterExposureTimer",
-  "waterDamageTimer",
-  "lavaBurnTimer",
-  "lavaDamageTimer",
-  "drownTimer",
-  "starvationTimer",
-  "sprintDistanceBudget",
-  "walkDistanceBudget",
-  "jumpBudget",
-  "effectRegenTimer",
-  "effectPoisonTimer",
-  "stuckTimer",
-  "spearThrowCooldown",
-  "bowCooldownTimer"
-] as const satisfies ReadonlyArray<keyof PlayerTimers>;
-
 export function getPlayer(state: GameState, id: PlayerId): PlayerState | undefined {
   return state.players.get(id);
 }
@@ -261,11 +241,13 @@ export function installPlayerAliases(base: GameStateBase): GameState {
     });
   }
 
-  for (const key of PLAYER_TIMER_KEYS) {
+  // World timers stay real properties; every player timer becomes an alias. The
+  // keys come from the timers themselves, so a new one can't be left out.
+  for (const key of Object.keys(createPlayerTimers()) as Array<keyof PlayerTimers>) {
     Object.defineProperty(state.timers, key, {
       get: () => primaryPlayer(state).timers[key],
-      set: (value: number) => {
-        primaryPlayer(state).timers[key] = value;
+      set: (value) => {
+        (primaryPlayer(state).timers as Record<typeof key, unknown>)[key] = value;
       },
       enumerable: true,
       configurable: true
