@@ -4,6 +4,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore
 import { createAudioDirector, DEFAULT_AUDIO_SETTINGS, type AudioDirector, type AudioSettings } from "@/lib/game/audio/audioDirector";
 import { readAudioSettings, writeAudioSettings } from "@/lib/game/audio/settings";
 import { AUTOSAVE_INTERVAL_MS, HOTBAR_SLOTS, MAX_HUNGER, MAX_HEARTS, MAX_OXYGEN } from "@/lib/game/config";
+import { eventsFor } from "@/lib/game/engine/eventScope";
 import { GameEngine } from "@/lib/game/engine/GameEngine";
 import type { GameApi, GameSnapshot } from "@/lib/game/engine/state";
 import { createAccumulator } from "@/lib/game/engine/tickDriver";
@@ -13,7 +14,8 @@ import { DEFAULT_TOUCH_SETTINGS, readTouchSettings, resolveTouchEnabled, writeTo
 import * as inv from "@/lib/game/inventory";
 import { getSkinPreset, type SkinId } from "@/lib/game/playerSkins";
 import { type Profile, setProfileSkin } from "@/lib/game/profiles";
-import { createEmptyArmorEquipment, createInitialInventory, ITEM_DEF_BY_ID } from "@/lib/game/items";
+import { createEmptyArmorEquipment, createInitialInventory } from "@/lib/game/items";
+import { eventFeedback } from "@/lib/game/play/eventFeedback";
 import { RECIPES } from "@/lib/game/recipes";
 import { DIMENSION_PROFILES } from "@/lib/game/render/dimensionProfiles";
 import { GameRenderer } from "@/lib/game/render/GameRenderer";
@@ -493,18 +495,14 @@ export function useMinecraftGame(opts: UseMinecraftGameOptions) {
       // Online: replicated server events (mob deaths, other players' block
       // edits, …) join the local drain so toasts/audio/particles treat them
       // exactly like local ones.
-      const events = online ? [...gameEngine.consumeEvents(), ...online.drainEvents()] : gameEngine.consumeEvents();
+      const local = gameEngine.consumeEvents();
+      const events = online ? eventsFor(online.playerId, [...local, ...online.drainEvents()]) : local;
       simulating = false;
       for (const event of events) {
-        // Advancement unlocks broadcast to the whole room; only surface (toast +
-        // chime) your own — the server tags each with the earning player.
-        if (online && event.type === "advancementUnlocked" && event.playerId && event.playerId !== online.playerId) continue;
-        if (event.type === "died" || event.type === "bossDefeated" || event.type === "gameOver") {
-          // Free the cursor so the death/victory/game-over button is clickable; the
-          // pause command ignores those states, so the lock-loss won't open the menu too.
-          liveInput().clearKeys();
-          liveInput().release();
-        }
+        const feedback = eventFeedback(event, online);
+        if (feedback.clearKeys) liveInput().clearKeys();
+        if (feedback.freeCursor) liveInput().release();
+        if (feedback.swing) renderer.triggerSwing();
         // Hardcore permadeath is permanent — persist it now so closing the tab right
         // after death still reloads the dead world spectating (not a fresh run).
         if (event.type === "gameOver" && !online) {
@@ -529,68 +527,8 @@ export function useMinecraftGame(opts: UseMinecraftGameOptions) {
               flashMessage("Travel failed — save error");
             }
           );
-          flashMessage(event.target === "nether" ? "Entering the Nether…" : "Returning home…", 2000);
         }
-        if (event.type === "respawned") liveInput().clearKeys();
-        if (event.type === "attackSwung") renderer.triggerSwing();
-        if (event.type === "openedStation" || event.type === "openedContainer") {
-          // A furnace/chest opened the inventory from a mouse click — release the
-          // keys and pointer lock the same way KeyI does on the DOM side.
-          liveInput().clearKeys();
-          liveInput().release();
-        }
-        if (event.type === "breakBlocked") {
-          flashMessage("Not enough room to empty the chest");
-        }
-        if (event.type === "sleepDenied") {
-          flashMessage(
-            event.reason === "daylight" ? "You can only sleep at night" : event.reason === "dimension" ? "You can't sleep here" : "Monsters are nearby"
-          );
-        }
-        if (event.type === "portalDenied") {
-          // The "online" reason is defensive-only since nether-online: replicas
-          // never run ignition locally (the cmd routes to the server, which allows it).
-          flashMessage(event.reason === "online" ? "Portals can't be lit from here" : "The frame is incomplete");
-        }
-        // Online dimension travel: `playerDimension` is synthesized by the
-        // session — for the local player it accompanies the engine swap the
-        // shell is about to remount around; for others it's a courtesy toast.
-        if (event.type === "playerDimension" && online) {
-          if (event.playerId === online.playerId) {
-            flashMessage(event.dimension === "nether" ? "Entering the Nether…" : "Returning home…", 2000);
-          } else {
-            flashMessage(`${online.playerName(event.playerId)} ${event.dimension === "nether" ? "entered the Nether" : "returned to the Overworld"}`, 2000);
-          }
-        }
-        if (event.type === "pickedUp") {
-          flashMessage(event.items.map((drop) => `+${drop.count} ${ITEM_DEF_BY_ID[drop.itemId]?.label ?? drop.itemId}`).join(", "));
-        }
-        if (event.type === "fishingCaught") {
-          // Common fish/junk stay diegetic (splash + sound); only the rare treasure earns a toast.
-          const treasure = event.items.find((drop) => drop.itemId === "emerald");
-          if (treasure) flashMessage(`Reeled in treasure: ${ITEM_DEF_BY_ID[treasure.itemId]?.label ?? treasure.itemId}!`);
-        }
-        if (event.type === "summonFailed") {
-          flashMessage("The totem lies dormant — a beast already walks");
-        }
-        if (event.type === "advancementUnlocked") {
-          flashMessage(`Advancement Unlocked: ${event.name}`, 2400);
-        }
-        if (event.type === "raidStarted") {
-          flashMessage(`A raid is coming — defend the village! (${event.totalWaves} waves)`, 2400);
-        }
-        if (event.type === "raidFailed") {
-          flashMessage("A raid is already underway");
-        }
-        if (event.type === "raidWaveStarted") {
-          flashMessage(`Raid wave ${event.wave} / ${event.totalWaves}`, 1800);
-        }
-        if (event.type === "raidWon") {
-          flashMessage("The village holds! Raid defended.", 2400);
-        }
-        if (event.type === "raidLost") {
-          flashMessage("The village has fallen...", 2400);
-        }
+        if (feedback.toast !== undefined) flashMessage(feedback.toast, feedback.toastMs);
         renderer.handleEvent(event, gameEngine.state);
         audio.handleEvent(event);
       }
