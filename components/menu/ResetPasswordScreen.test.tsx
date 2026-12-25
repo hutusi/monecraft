@@ -60,6 +60,31 @@ describe("ResetPasswordScreen", () => {
     expect(screen.getByLabelText("New password")).toBeTruthy();
   });
 
+  test("a newer link also works after a finished reset", async () => {
+    render(<ResetPasswordScreen />);
+    await submit();
+    act(() => {
+      window.location.hash = "#token-2";
+      window.dispatchEvent(new Event("hashchange"));
+    });
+    await submit("yet another password");
+    expect(resetPassword).toHaveBeenLastCalledWith({ newPassword: "yet another password", token: "token-2" });
+  });
+
+  test("a late answer for an older link doesn't touch the newer one", async () => {
+    let finish: (answer: Answer) => void = () => {};
+    answer = () => new Promise((resolve) => (finish = resolve));
+    render(<ResetPasswordScreen />);
+    await submit();
+    act(() => {
+      window.location.hash = "#token-2";
+      window.dispatchEvent(new Event("hashchange"));
+    });
+    await act(async () => finish({ error: null }));
+    expect(screen.queryByText("Password changed")).toBeNull();
+    expect((screen.getByRole("button", { name: "Change password" }) as HTMLButtonElement).disabled).toBe(false);
+  });
+
   test("an address without a token never shows the form", () => {
     window.location.hash = "";
     render(<ResetPasswordScreen />);

@@ -8,7 +8,8 @@ import userEvent from "@testing-library/user-event";
 const fake = {
   user: null as null | { id: string; name: string; email: string },
   resetFor: null as null | string,
-  resetError: null as null | { code?: string; message?: string }
+  resetError: null as null | { code?: string; message?: string },
+  resetGate: Promise.resolve()
 };
 // Reads through a call so TS's flow narrowing (fake.user = null in a test)
 // doesn't collapse the type at the assertion site.
@@ -35,6 +36,7 @@ void mock.module("@/lib/auth/client", () => ({
     },
     requestPasswordReset: async ({ email }: { email: string }) => {
       fake.resetFor = email;
+      await fake.resetGate;
       return { error: fake.resetError };
     }
   }),
@@ -140,6 +142,22 @@ describe("AuthScreen", () => {
 
     await user.click(screen.getByRole("button", { name: "Back to sign in" }));
     expect(screen.getByLabelText("Password")).toBeTruthy();
+  });
+
+  test("the confirmation names the address the link went to", async () => {
+    const user = userEvent.setup();
+    fake.resetError = null;
+    let open = () => {};
+    fake.resetGate = new Promise((resolve) => (open = resolve));
+    render(<AuthScreen onAuthChange={mock()} onBack={mock()} />);
+
+    await user.click(screen.getByRole("button", { name: "Forgot password?" }));
+    await user.type(screen.getByLabelText("Email"), "keeper@example.com");
+    await user.click(screen.getByRole("button", { name: "Send link" }));
+    await user.type(screen.getByLabelText("Email"), ".au"); // while it is being sent
+    open();
+
+    expect((await screen.findByRole("status")).textContent).toContain("If keeper@example.com has an account");
   });
 
   test("a server without email says that reset isn't available", async () => {

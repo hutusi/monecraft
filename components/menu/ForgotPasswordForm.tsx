@@ -52,7 +52,16 @@ export default function ForgotPasswordForm({ initialEmail, onBack }: ForgotPassw
       <p>Enter your account&apos;s email address and we&apos;ll send you a link to choose a new password.</p>
       <label className="menu-field">
         Email
-        <input className="menu-input" type="email" autoComplete="email" required value={email} onChange={(e) => setEmail(e.target.value)} />
+        <input
+          className="menu-input"
+          type="email"
+          autoComplete="email"
+          required
+          // The confirmation names this address, so it can't change on the way.
+          readOnly={phase === "busy"}
+          value={email}
+          onChange={(e) => setEmail(e.target.value)}
+        />
       </label>
       {error && <div className="account-error">{error}</div>}
       <div className="menu-form-actions">
