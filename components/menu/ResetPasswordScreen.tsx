@@ -63,7 +63,7 @@ function NewPassword({ token }: { token: string }) {
   if (phase === "done") {
     return (
       <MenuScreen title="Password changed">
-        <p className="menu-note">Every device has been signed out. Sign in with your new password to keep playing.</p>
+        <p className="menu-note">Every device has been signed out. One that is playing in an online world right now stays until it leaves.</p>
         <Link className="mc-button" href="/">
           Open the game
         </Link>

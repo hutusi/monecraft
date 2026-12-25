@@ -834,7 +834,8 @@ cloud-save controls) without signing out.
 
 **Forgot your password?** Choose **Forgot password?** on the sign-in form and
 enter your email address. You get a link to choose a new password; it works once,
-for an hour. Changing it signs you out on every device.
+for an hour. Changing it signs you out on every device, though one that is
+playing in an online world right then stays until it leaves.
 
 **Hosting.** Pick an online profile to see its worlds. **New Online World**
 uses the same form as a local world (name, seed, world type, mode,

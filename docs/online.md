@@ -56,7 +56,7 @@ Postgres.
 - Sessions are better-auth cookies; the game server never sees them.
 - **A forgotten password is reset by email**: **Forgot password?** on the
   sign-in form (menu and invite page) mails a link to `/reset-password`, where
-  the player chooses a new one. That signs every device out. See
+  the player chooses a new one. That ends every session. See
   [Password reset](#password-reset).
 - The compact Account panel (`components/menu/AccountPanel.tsx` — logged out
   it offers **Sign in** and **Create account** side by side, expanding into
@@ -282,6 +282,10 @@ HTTP call, so changing provider means changing that file.
   can lock the owner out by asking over and over. A mail that is still being sent
   counts for a minute only, so a server that dies halfway costs nothing.
 - **A finished reset ends every session and every other link** of that account.
+  A device that is in an online world at that moment stays until it leaves: the
+  game server checks a player's ticket when they join and never sees sessions.
+  Getting back in takes the new password, except with a ticket minted in the
+  last 60 seconds.
 - **The mail never contains the player's name.** Addresses aren't verified at
   sign-up, so a stranger may have registered yours and picked the name.
 
