@@ -1,0 +1,26 @@
+{
+  "cli_version": "0.7.5",
+  "checkpoint_id": "2846a68e7684",
+  "strategy": "manual-commit",
+  "branch": "feat/fast-robust-elegant",
+  "checkpoints_count": 0,
+  "files_touched": [
+    "docs/testing.md",
+    "e2e/pwa.e2e.ts"
+  ],
+  "sessions": [
+    {
+      "metadata": "/28/46a68e7684/0/metadata.json",
+      "transcript": "/28/46a68e7684/0/full.jsonl",
+      "content_hash": "/28/46a68e7684/0/content_hash.txt",
+      "prompt": "/28/46a68e7684/0/prompt.txt"
+    }
+  ],
+  "token_usage": {
+    "input_tokens": 20,
+    "cache_creation_tokens": 29931,
+    "cache_read_tokens": 2295200,
+    "output_tokens": 12861,
+    "api_call_count": 10
+  }
+}
