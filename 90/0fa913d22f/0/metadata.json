@@ -1,0 +1,20 @@
+{
+  "cli_version": "0.7.5",
+  "checkpoint_id": "900fa913d22f",
+  "session_id": "dd198a6b-0bee-462e-adad-ea73c84c4b4a",
+  "strategy": "manual-commit",
+  "created_at": "2026-12-25T13:05:17.069997Z",
+  "branch": "fix/online-panels-and-events",
+  "checkpoints_count": 1,
+  "files_touched": [],
+  "agent": "Claude Code",
+  "model": "claude-opus-5-6",
+  "turn_id": "4e29c01ae7b6",
+  "token_usage": {
+    "input_tokens": 110,
+    "cache_creation_tokens": 1068063,
+    "cache_read_tokens": 11448787,
+    "output_tokens": 109822,
+    "api_call_count": 54
+  }
+}
