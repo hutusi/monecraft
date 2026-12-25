@@ -1,0 +1,68 @@
+{
+  "cli_version": "0.7.5",
+  "checkpoint_id": "2141df5141d7",
+  "session_id": "dd198a6b-0bee-462e-adad-ea73c84c4b4a",
+  "strategy": "manual-commit",
+  "created_at": "2026-12-25T13:05:07.622842Z",
+  "branch": "fix/online-panels-and-events",
+  "checkpoints_count": 0,
+  "files_touched": [],
+  "agent": "Claude Code",
+  "model": "claude-opus-5-6",
+  "turn_id": "4e29c01ae7b6",
+  "token_usage": {
+    "input_tokens": 110,
+    "cache_creation_tokens": 1068063,
+    "cache_read_tokens": 11448787,
+    "output_tokens": 109822,
+    "api_call_count": 54
+  },
+  "prompt_attributions": [
+    {
+      "checkpoint_number": 1,
+      "user_lines_added": 1054,
+      "user_lines_removed": 203,
+      "agent_lines_added": 0,
+      "agent_lines_removed": 0,
+      "user_added_per_file": {
+        "CHANGELOG.md": 6,
+        "docs/adding-content.md": 3,
+        "docs/architecture.md": 3,
+        "docs/protocol.md": 19,
+        "docs/testing.md": 3,
+        "e2e/multiplayer.e2e.ts": 65,
+        "e2e/nether-online.e2e.ts": 13,
+        "e2e/onlineHelpers.ts": 116,
+        "lib/game/engine/GameEngine.ts": 20,
+        "lib/game/engine/commands.ts": 2,
+        "lib/game/engine/eventScope.ts": 101,
+        "lib/game/engine/players.ts": 21,
+        "lib/game/engine/systems/interact.test.ts": 11,
+        "lib/game/engine/systems/interact.ts": 1,
+        "lib/game/save.ts": 1,
+        "lib/net/NetworkSession.ts": 22,
+        "lib/net/protocol.ts": 23,
+        "server/online.test.ts": 371,
+        "server/room.test.ts": 27,
+        "server/room.ts": 60,
+        "server/testSupport.ts": 166
+      },
+      "user_removed_per_file": {
+        "docs/adding-content.md": 3,
+        "docs/architecture.md": 1,
+        "docs/protocol.md": 2,
+        "docs/testing.md": 3,
+        "e2e/multiplayer.e2e.ts": 2,
+        "e2e/nether-online.e2e.ts": 117,
+        "lib/game/engine/GameEngine.ts": 23,
+        "lib/game/engine/systems/interact.test.ts": 4,
+        "lib/game/engine/systems/interact.ts": 1,
+        "lib/game/save.ts": 1,
+        "lib/net/NetworkSession.ts": 10,
+        "lib/net/protocol.ts": 3,
+        "server/room.test.ts": 26,
+        "server/room.ts": 7
+      }
+    }
+  ]
+}

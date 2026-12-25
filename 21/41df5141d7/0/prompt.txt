@@ -1,0 +1,11 @@
+review the whole codebase, let's plan to refactor the code, make the code clean and maintanable. what do you think?
+
+---
+
+<task-notification>
+<task-id>bvwgdm7qj</task-id>
+<tool-use-id>REDACTED</tool-use-id>
+<output-file>/private/tmp/claude-501/-Users-hutusi-workspace-ai-david-monecraft/dd198a6b-0bee-462e-adad-ea73c84c4b4a/tasks/bvwgdm7qj.output</output-file>
+<status>completed</status>
+<summary>Background command "Run the co-op browser test with the new chest step" completed (exit code 0)</summary>
+</task-notification>
