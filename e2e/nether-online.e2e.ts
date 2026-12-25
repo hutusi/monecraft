@@ -295,7 +295,11 @@ test("two players cross a nether portal in an online world and come back", async
   }
 
   // ── the host walks in, dwells 3 s, and the server hands them to the nether ─
-  await flyTo(host, { x: px + 0.5, y: g + 2.2, z: zp + 0.5 });
+  // The unlock shows for only 2.4 s, on the far side of the swap: watch for it from here.
+  await Promise.all([
+    host.getByText("Advancement Unlocked: We Need to Go Deeper").waitFor({ timeout: 60000 }),
+    flyTo(host, { x: px + 0.5, y: g + 2.2, z: zp + 0.5 })
+  ]);
   await expect.poll(() => dimensionOf(host), { timeout: 60000 }).toBe("nether");
   await host.waitForFunction(() => window.__monecraft!.net?.status() === "online", undefined, { timeout: 30000 });
   await host.waitForFunction(() => window.__monecraft!.renderer.renderedTriangles() > 0, undefined, { timeout: 30000 });

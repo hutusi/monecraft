@@ -1460,8 +1460,16 @@ export class GameEngine {
     // but guard against recursion (observing an unlock re-enters emit), and skip
     // it on a replica: the server owns progression and streams each player's
     // advancements/stats back via the SelfDelta.
-    if (event.type !== "advancementUnlocked" && !this.replica) this.observeProgress(event, actorId);
+    // A room's portal trip counts on arrival instead (recordArrival): here it is
+    // only a request, and the handoff can still fail.
+    const requested = event.type === "dimensionTravel" && this.authority === "server";
+    if (event.type !== "advancementUnlocked" && !requested && !this.replica) this.observeProgress(event, actorId);
   };
+
+  /** A server room has seated a traveler here: the trip counts now, and any unlock is announced in this world. */
+  recordArrival(playerId: PlayerId, anchor: { x: number; y: number; z: number }): void {
+    this.observeProgress({ type: "dimensionTravel", target: this.state.dimension, anchor }, playerId);
+  }
 
   /**
    * Folds a gameplay event into the acting player's statistics counters, then

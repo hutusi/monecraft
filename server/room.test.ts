@@ -941,12 +941,17 @@ describe("dimension shards (the nether online)", () => {
         } else expect(closed).toBe(false);
         const player = room.engine.state.players.get("alice")!;
         expect(player.xp).toBe(4242);
+        expect(player.stats.get("nether_entered")).toBeUndefined(); // not a trip until they get there
+        expect(player.advancements.has("hot_tourist")).toBe(false);
 
         // Out of the portal and in again: this time it works.
         player.position.set(portal.x + 5.5, portal.y + 20, portal.z + 5.5);
         tick();
         dwellThroughPortal(room, "alice", portal, tick);
-        expect(shardsOf(room).get("nether")!.engine.state.players.get("alice")?.xp).toBe(4242);
+        const there = shardsOf(room).get("nether")!.engine.state.players.get("alice")!;
+        expect(there.xp).toBe(4242);
+        expect(there.stats.get("nether_entered")).toBe(1);
+        expect(there.advancements.has("hot_tourist")).toBe(true);
         await room.persist();
         expect(await savedPlayer(persistence, worldId, "alice")).toMatchObject([{ xp: 4242, dimension: "nether" }]);
       } finally {
@@ -982,6 +987,11 @@ describe("dimension shards (the nether online)", () => {
     expect(nether.state.blockChanges.changes().length).toBeGreaterThan(0);
     expect(await missingChanges(sinks.alice, nether)).toEqual([]);
     expect(await missingChanges(sinks.bob, nether)).toEqual([]);
+    // The unlock is announced where they are now, or they would never see it.
+    for (const [id, sink] of Object.entries(sinks)) {
+      const unlocks = sink.messagesOf("tick").flatMap((m) => m.ev as Array<{ type: string; id?: string; playerId?: string }>);
+      expect(unlocks.filter((e) => e.type === "advancementUnlocked" && e.id === "hot_tourist" && e.playerId === id)).toHaveLength(1);
+    }
   });
 
   test("a traveler whose new world can't be sent is disconnected to try again there, not left without updates", async () => {

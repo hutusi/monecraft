@@ -367,6 +367,7 @@ export class Room {
     conn.dimension = shard.dimension;
     conn.lastPoseTick = this.tickCount;
     this.dirtySinceStore = true;
+    shard.engine.recordArrival(conn.playerId, pos);
     // `dim` first (the client swaps its replica), then the world to fill it with.
     conn.sink.send(encodeServerMessage({ t: "dim", dimension: shard.dimension, tick: this.tickCount, dayClock: shard.engine.state.dayClock }));
     this.sendWorldSync(conn);
