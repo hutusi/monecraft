@@ -1,4 +1,4 @@
-import { and, eq, gt } from "drizzle-orm";
+import { and, eq, gt, or } from "drizzle-orm";
 import { schema, type Db } from "@/db";
 import type { SendMail } from "./mail";
 
@@ -17,6 +17,8 @@ export const RESET_LINK_MINUTES = 60;
 export const RESET_MAILS_PER_HOUR = 3;
 
 const HOUR_MS = 60 * 60 * 1000;
+/** How long a mail may count before it is known to be sent; longer than mail.ts waits. */
+const SENDING_MS = 60 * 1000;
 const { verification } = schema;
 
 /**
@@ -31,16 +33,18 @@ type ResetRequest = { user: { id: string; email: string }; token: string };
 
 /** Mails a link for a token better-auth has just stored. */
 export async function mailResetLink(db: Db, sendMail: SendMail, baseURL: string, { user, token }: ResetRequest): Promise<void> {
-  const dropToken = () => db.delete(verification).where(eq(verification.identifier, `reset-password:${token}`));
+  const tokenRow = eq(verification.identifier, `reset-password:${token}`);
   const receipt = await reserveMail(db, user.id);
-  if (!receipt) return void (await dropToken());
+  if (!receipt) return void (await db.delete(verification).where(tokenRow));
+  const receiptRow = eq(verification.id, receipt);
   try {
     await sendMail({ to: user.email, subject: "Reset your Monecraft password", text: resetMailText(resetLink(baseURL, token)) });
   } catch (error) {
-    await dropToken();
-    await db.delete(verification).where(eq(verification.id, receipt));
+    await db.delete(verification).where(or(tokenRow, receiptRow));
     throw error;
   }
+  const until = new Date(Date.now() + HOUR_MS);
+  await db.update(verification).set({ expiresAt: until }).where(receiptRow);
 }
 
 /**
@@ -48,6 +52,9 @@ export async function mailResetLink(db: Db, sendMail: SendMail, baseURL: string,
  * up. The count has rows of its own, beside the tokens: those go away when a
  * link is used. Only mails count, never refused requests, or repeated requests
  * by someone else would keep the account's owner from ever getting another.
+ *
+ * It counts for a minute until the mail is sent and the caller extends it, so
+ * a server that dies in between doesn't cost the owner a mail for an hour.
  */
 async function reserveMail(db: Db, userId: string): Promise<string | null> {
   const identifier = `reset-mail:${userId}`;
@@ -61,7 +68,7 @@ async function reserveMail(db: Db, userId: string): Promise<string | null> {
       .where(and(eq(verification.identifier, identifier), gt(verification.expiresAt, new Date(now))));
     if (recent.length >= RESET_MAILS_PER_HOUR) return null;
     const id = crypto.randomUUID();
-    await tx.insert(verification).values({ id, identifier, value: "mailed", expiresAt: new Date(now + HOUR_MS) });
+    await tx.insert(verification).values({ id, identifier, value: "mailed", expiresAt: new Date(now + SENDING_MS) });
     return id;
   });
 }

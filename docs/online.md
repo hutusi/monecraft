@@ -279,7 +279,8 @@ HTTP call, so changing provider means changing that file.
   for an hour, and requests for one account take turns. better-auth's own limit
   (3 requests a minute per address) lives in one server's memory, which isn't
   enough on serverless. Refused requests and failed mails don't count, so nobody
-  can lock the owner out by asking over and over.
+  can lock the owner out by asking over and over. A mail that is still being sent
+  counts for a minute only, so a server that dies halfway costs nothing.
 - **A finished reset ends every session and every other link** of that account.
 - **The mail never contains the player's name.** Addresses aren't verified at
   sign-up, so a stranger may have registered yours and picked the name.
