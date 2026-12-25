@@ -1,0 +1,50 @@
+{
+  "cli_version": "0.7.5",
+  "checkpoint_id": "2706b6212036",
+  "session_id": "558c93f1-d5ef-4cf9-b587-b400423ca14c",
+  "strategy": "manual-commit",
+  "created_at": "2026-12-25T09:11:37.327075Z",
+  "branch": "feat/password-reset",
+  "checkpoints_count": 0,
+  "files_touched": [
+    "docs/online.md",
+    "lib/auth/passwordReset.test.ts",
+    "lib/auth/passwordReset.ts"
+  ],
+  "agent": "Claude Code",
+  "model": "claude-opus-5-6",
+  "turn_id": "ed9bd2c81a7c",
+  "checkpoint_transcript_start": 5567,
+  "transcript_lines_at_start": 5567,
+  "token_usage": {
+    "input_tokens": 40,
+    "cache_creation_tokens": 23392,
+    "cache_read_tokens": 4478176,
+    "output_tokens": 14649,
+    "api_call_count": 15
+  },
+  "session_metrics": {
+    "turn_count": 19
+  },
+  "initial_attribution": {
+    "calculated_at": "2026-12-25T09:11:36.667145Z",
+    "agent_lines": 37,
+    "agent_removed": 10,
+    "human_added": 0,
+    "human_modified": 0,
+    "human_removed": 0,
+    "total_committed": 37,
+    "total_lines_changed": 47,
+    "agent_percentage": 100,
+    "metric_version": 2
+  },
+  "prompt_attributions": [
+    {
+      "checkpoint_number": 1,
+      "user_lines_added": 0,
+      "user_lines_removed": 0,
+      "agent_lines_added": 0,
+      "agent_lines_removed": 0
+    }
+  ]
+}
