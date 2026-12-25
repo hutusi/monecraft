@@ -1,0 +1,25 @@
+{
+  "cli_version": "0.7.5",
+  "checkpoint_id": "fd644e834d9a",
+  "strategy": "manual-commit",
+  "branch": "feat/fast-robust-elegant",
+  "checkpoints_count": 1,
+  "files_touched": [
+    "components/GameShell.test.tsx"
+  ],
+  "sessions": [
+    {
+      "metadata": "/fd/644e834d9a/0/metadata.json",
+      "transcript": "/fd/644e834d9a/0/full.jsonl",
+      "content_hash": "/fd/644e834d9a/0/content_hash.txt",
+      "prompt": "/fd/644e834d9a/0/prompt.txt"
+    }
+  ],
+  "token_usage": {
+    "input_tokens": 338,
+    "cache_creation_tokens": 1970368,
+    "cache_read_tokens": 37272966,
+    "output_tokens": 374611,
+    "api_call_count": 163
+  }
+}
