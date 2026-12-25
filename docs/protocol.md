@@ -118,7 +118,10 @@ repeat where a toggle would not be. The server closes a panel itself when the
 player dies or the chest is gone. The player's own inventory screen is known only
 to their client, so a `null` never closes it. All of this came after v4 without a
 version bump: an older server drops the unknown command and an older client
-ignores the unknown field, and either way chests just don't open.
+ignores the unknown field. Either way using a chest, station or villager goes as
+it did before this existed: no panel shows, the server still counts one as open,
+and the player can't mine, attack or place until they rejoin (or, on a newer
+server, until they die or the chest is gone).
 
 **Dimensions (v4).** A room simulates one engine **per active dimension**
 (overworld always; the nether lazily), and every tick channel is scoped to

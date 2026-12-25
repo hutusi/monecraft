@@ -163,6 +163,7 @@ describe("chests online", () => {
     state.blockChanges.set(Math.floor(x), Math.floor(y + EYE_HEIGHT), Math.floor(z) - 2, BlockId.Air);
     await online.exchange();
     expectNothingOpen(alice);
+    await expectCanAct(alice);
   });
 
   test("dying closes the chest, and the player can act once respawned", async () => {
@@ -260,6 +261,7 @@ describe("stations online", () => {
     press(alice);
     await online.exchange();
     expectNothingOpen(alice);
+    await expectCanAct(alice);
   });
 });
 
