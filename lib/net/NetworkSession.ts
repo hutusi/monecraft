@@ -1,31 +1,18 @@
-import * as THREE from "three";
 import { GameEngine } from "@/lib/game/engine/GameEngine";
 import type { Command } from "@/lib/game/engine/commands";
-import {
-  createIdleInput,
-  type AttributedGameEvent,
-  type GameEvent,
-  type GameState,
-  type MobState,
-  type PlayerId,
-  type PlayerState
-} from "@/lib/game/engine/state";
+import { type GameEvent, type PlayerId } from "@/lib/game/engine/state";
 import { hasWorldPanel } from "@/lib/game/engine/players";
 import { TICK_SECONDS } from "@/lib/game/engine/tickDriver";
-import { adjustSlotCount } from "@/lib/game/inventory";
-import { BlockId } from "@/lib/world";
-import { readContainers } from "@/lib/game/save";
-import { FACTION_BY_KIND, MOB_TEMPLATES, mobHalfHeight } from "@/lib/game/mobs";
-import type { DimensionId, MobKind, VehicleKind } from "@/lib/game/types";
+import type { DimensionId } from "@/lib/game/types";
 import { createClockSync } from "./clock";
-import { createPredictionLedger, type PredictionRefund } from "./prediction";
 import { encodeClientMessage, qAng, qPos } from "./codec";
-import { createDelayController, createPoseBuffer, type PoseBuffer } from "./interpolation";
+import { createDelayController } from "./interpolation";
 import { createConnection, type JoinGrant, type NetStatus } from "./connection";
 import { createLatencySim } from "./latencySim";
+import { Replica, type RosterMember } from "./replica";
 import { applySelfDelta } from "./selfDelta";
 import { createTrafficMeter } from "./trafficMeter";
-import { type MobPose, type ProjectilePose, type ServerMessage, type VehiclePose, type WelcomeMessage, type WorldSync } from "./protocol";
+import { type ServerMessage, type WorldSync } from "./protocol";
 
 /**
  * The client end of a multiplayer world: owns the WebSocket and a REPLICA
@@ -45,6 +32,7 @@ import { type MobPose, type ProjectilePose, type ServerMessage, type VehiclePose
  */
 
 export type { JoinGrant, NetStatus } from "./connection";
+export type { RosterMember } from "./replica";
 
 export type NetworkSessionCallbacks = {
   onStatus?(status: NetStatus, detail?: string): void;
@@ -75,9 +63,6 @@ const LOCAL_COMMANDS = new Set<Command["type"]>(["toggleInventory", "toggleAdvan
 
 /** Ping cadence — 1 Hz keeps the clock's min-RTT window (~16 samples) fresh at ~40 B/s. */
 const PING_INTERVAL_MS = 1000;
-
-/** One player as the roster panel shows them (dimension drives the "· Nether" tag). */
-export type RosterMember = { id: PlayerId; name: string; dimension: DimensionId };
 
 /** Live connection stats for the F3 overlay (poll, don't subscribe). */
 export type NetStats = {
@@ -160,11 +145,6 @@ export async function connectNetworkSession(
 
   const clock = createClockSync();
   const delayCtl = createDelayController();
-  const ledger = createPredictionLedger();
-  const pendingEvents: GameEvent[] = [];
-  const playerBuffers = new Map<string, PoseBuffer>();
-  const mobBuffers = new Map<number, PoseBuffer>();
-  const names = new Map<string, string>();
   let serverTickTimeMs = 0;
 
   const connection = createConnection(
@@ -179,12 +159,12 @@ export async function connectNetworkSession(
         // EXCEPT when the server has us in another dimension (a drop raced a
         // travel, or we were moved while away) — then rebuild for it first so
         // the incoming sync lands in the right world.
-        if (resumed.dimension !== state.dimension) {
-          adoptDimension(resumed.dimension, resumed.tick, resumed.dayClock);
+        if (resumed.dimension !== replica.state.dimension) {
+          travelTo(resumed.dimension, resumed.tick, resumed.dayClock);
         } else {
           serverTickTimeMs = resumed.tick * TICK_SECONDS * 1000;
         }
-        applyRoster(resumed.players);
+        replica.applyRoster(resumed.players);
       }
     },
     latency,
@@ -200,405 +180,91 @@ export async function connectNetworkSession(
   // Reinstalled on every replica rebuild (dimension travel).
   const routeDispatch = (command: Command) => {
     if (LOCAL_COMMANDS.has(command.type)) {
-      const hadWorldPanel = hasWorldPanel(self);
-      engine.dispatch(command, playerId);
+      const hadWorldPanel = hasWorldPanel(replica.self);
+      replica.engine.dispatch(command, playerId);
       // The server opened that panel and holds the player still behind it
       // until it hears they closed it.
-      if (hadWorldPanel && !hasWorldPanel(self)) sendCmd({ type: "closePanels" });
+      if (hadWorldPanel && !hasWorldPanel(replica.self)) sendCmd({ type: "closePanels" });
       return;
     }
-    if (command.type === "selectSlot") engine.dispatch(command, playerId); // optimistic
+    if (command.type === "selectSlot") replica.engine.dispatch(command, playerId); // optimistic
     // Optimistic placement: apply locally when the replica is sure the click
     // is a pure block place, and remember it for journal reconciliation. The
     // cmd travels REGARDLESS — the server stays authoritative either way —
     // but never predict what can't currently be sent (a phantom un-sent edit
     // would only ever revert).
-    if (command.type === "placeBlock" && status === "online" && connection.isOpen()) {
-      const predicted = engine.predictPlaceBlock();
-      if (predicted) ledger.add("place", predicted.edits, predicted.refund, performance.now(), clock.rttMs());
-    }
+    if (command.type === "placeBlock" && status === "online" && connection.isOpen()) replica.predictPlacement(performance.now(), clock.rttMs());
     // Swing feedback is pure cosmetics — present it at click time and swallow
     // the attributed echo (hit results, damage, knockback stay server-owned).
-    if (command.type === "attack" && status === "online") pendingEvents.push({ type: "attackSwung" });
+    if (command.type === "attack" && status === "online") replica.events.push({ type: "attackSwung" });
     sendCmd(command);
   };
 
-  // The replica engine + its aliases are REBINDABLE: dimension travel builds
-  // a fresh mirror world (dimension profiles, worldgen, and the voxel field
-  // are per-engine) and every helper below reads these bindings at call time.
-  // Nothing may capture `engine`/`state`/`self` into a longer-lived closure
-  // of its own — that would silently pin the pre-travel world.
-  let engine!: GameEngine;
-  let state!: GameState;
-  let self!: PlayerState;
-
-  /** (Re)builds the replica: an empty mirror world generated from the server's seed for one dimension. */
-  const buildReplica = (dimension: DimensionId): void => {
-    engine = new GameEngine({
-      seed: welcome.seed,
-      worldType: welcome.worldType as never,
-      difficulty: welcome.difficulty as never,
-      hardcore: welcome.hardcore,
-      dimension,
-      authority: "local",
-      replica: true,
-      bootPlayer: false,
-      ...(options.worldSize ? { worldSize: options.worldSize } : {})
-    });
-    state = engine.state;
-    state.primaryPlayerId = playerId;
-    self = engine.addPlayer({ id: playerId });
-    self.input = createIdleInput();
-    engine.consumeEvents(); // drop the join echo
-    engine.routeDispatch = routeDispatch;
-  };
-
-  buildReplica(welcome.dimension);
-  state.dayClock = welcome.dayClock;
+  const replica = new Replica(welcome, { ...(options.worldSize ? { worldSize: options.worldSize } : {}), routeDispatch, onRosterChange: notifyRoster });
   serverTickTimeMs = welcome.tick * TICK_SECONDS * 1000;
 
-  // Roster changes emit join/leave into the replica's event queue; those are
-  // presented via the server's own tick `ev` instead, so drop them — but ONLY
-  // them: a predicted blockPlaced emitted in the same frame must survive to
-  // the shell's drain (its sound/particles are the whole point).
-  const dropRosterEchoes = () => {
-    const kept = engine.consumeEvents().filter((e) => e.type !== "playerJoined" && e.type !== "playerLeft");
-    pendingEvents.push(...kept);
+  const present = (event: GameEvent) => {
+    replica.events.push(event);
+    callbacks.onEvent?.(event);
   };
 
-  /** Every present player's dimension (self included) — the roster panel's source of truth. Replica avatars exist only for OUR dimension. */
-  const dims = new Map<string, DimensionId>();
-
-  const upsertRemotePlayer = (id: string, name: string, dim: DimensionId) => {
-    names.set(id, name);
-    dims.set(id, dim);
-    if (id === playerId) return;
-    if (dim !== state.dimension) {
-      // In the world but not in our space: no replica avatar (the renderer
-      // would draw them at raw coordinates inside the wrong terrain).
-      if (state.players.has(id)) {
-        engine.removePlayer(id);
-        dropRosterEchoes();
-        playerBuffers.delete(id);
-      }
-      notifyRoster();
-      return;
-    }
-    if (state.players.has(id)) return;
-    engine.addPlayer({ id });
-    dropRosterEchoes();
-    notifyRoster();
-  };
-
-  const applyRoster = (roster: WelcomeMessage["players"]) => {
-    dims.clear(); // the roster is the full present set — playerDim races lose to it
-    for (const entry of roster) upsertRemotePlayer(entry.id, entry.name, entry.dim);
-    const present = new Set(roster.map((entry) => entry.id));
-    // Anyone who left while we were away is no longer in the roster.
-    for (const id of [...state.players.keys()]) {
-      if (id === playerId || present.has(id)) continue;
-      engine.removePlayer(id);
-      dropRosterEchoes();
-      playerBuffers.delete(id);
-    }
-    notifyRoster();
-  };
-
-  for (const entry of welcome.players) upsertRemotePlayer(entry.id, entry.name, entry.dim);
-  dims.set(playerId, welcome.dimension);
-  const myRoster = welcome.players.find((entry) => entry.id === playerId);
-  if (myRoster) self.position.set(myRoster.x, myRoster.y, myRoster.z);
-
-  /**
-   * Server-initiated travel for the LOCAL player: rebuild the replica for the
-   * target dimension in place — the socket stays open, the matching worldSync
-   * (which seats us at the arrival portal) is already on the wire behind the
-   * `dim` frame that triggered this.
-   */
-  let adoptSelfFromSync = false;
-  const adoptDimension = (dimension: DimensionId, tick: number, dayClock: number) => {
+  /** The server moved the LOCAL player to another dimension. The socket stays open. */
+  const travelTo = (dimension: DimensionId, tick: number, dayClock: number) => {
     setStatus("syncing");
-    buildReplica(dimension);
-    state.dayClock = dayClock;
+    replica.travel(dimension, dayClock);
     serverTickTimeMs = tick * TICK_SECONDS * 1000;
-    dims.set(playerId, dimension);
-    // Nothing from the old space survives: predictions, interpolation
-    // buffers, and the jitter window all described a world we just left.
-    ledger.clear();
-    playerBuffers.clear();
-    mobBuffers.clear();
-    delayCtl.reset();
-    adoptSelfFromSync = true;
-    const ev: GameEvent = { type: "playerDimension", playerId, dimension };
-    pendingEvents.push(ev);
-    callbacks.onEvent?.(ev);
+    delayCtl.reset(); // the jitter window described the world we just left
+    present({ type: "playerDimension", playerId, dimension });
     callbacks.onDimension?.(dimension);
-    notifyRoster();
-  };
-
-  const applyWorldSync = (sync: WorldSync) => {
-    // A (re)sync follows a gap that is not jitter — don't let it poison the window.
-    delayCtl.reset();
-    // The sync is a full keyframe: nothing pending survives it (and the block
-    // diff it carries is truth, not an echo to suppress).
-    ledger.clear();
-    state.blockChanges.applySavedChanges(sync.changes);
-    state.dayClock = sync.dayClock;
-    serverTickTimeMs = sync.tick * TICK_SECONDS * 1000;
-    state.containers.clear();
-    for (const { index, slots } of readContainers(sync)) state.containers.set(index, slots);
-    state.lootedWorldgenChests = new Set(sync.lootedChests);
-    state.mobs = [];
-    mobBuffers.clear();
-    for (const pose of sync.liveMobs) upsertReplicaMob(pose);
-    // Vehicles and in-flight arrows are replicated in (never simulated on the
-    // replica); the join sync is their keyframe. Both were dropped in v1.
-    state.vehicles = [];
-    for (const pose of sync.vehicles) upsertReplicaVehicle(pose);
-    applyProjectiles(sync.projectiles);
-    applyRoster(sync.players);
-    // Post-travel: the sync's roster carries our arrival-portal position — the
-    // fresh replica seated us at a generic spawn. Ordinary resyncs never snap
-    // (the client owns its own movement).
-    if (adoptSelfFromSync) {
-      adoptSelfFromSync = false;
-      const mine = sync.players.find((entry) => entry.id === playerId);
-      if (mine) {
-        self.position.set(mine.x, mine.y, mine.z);
-        self.velocity.set(0, 0, 0);
-      }
-    }
-  };
-
-  function upsertReplicaVehicle(pose: VehiclePose): void {
-    const kind = (pose.kind === "ship" || pose.kind === "minecart" ? pose.kind : "raft") as VehicleKind;
-    let vehicle = state.vehicles.find((v) => v.id === pose.id);
-    if (!vehicle) {
-      vehicle = { id: pose.id, kind, position: new THREE.Vector3(pose.x, pose.y, pose.z), yaw: pose.yaw, rider: pose.riderId };
-      state.vehicles.push(vehicle);
-    } else {
-      vehicle.position.set(pose.x, pose.y, pose.z);
-      vehicle.yaw = pose.yaw;
-      vehicle.rider = pose.riderId;
-    }
-  }
-
-  // Arrows snap per frame (they outrun the ~125 ms interpolation delay). Each
-  // tick carries the FULL live set, so absence prunes: an arrow no longer listed
-  // has landed/despawned server-side.
-  function applyProjectiles(poses: ProjectilePose[]): void {
-    const present = new Set(poses.map((p) => p.id));
-    state.projectiles = state.projectiles.filter((p) => present.has(p.id));
-    for (const pose of poses) upsertReplicaProjectile(pose);
-  }
-
-  function upsertReplicaProjectile(pose: ProjectilePose): void {
-    let projectile = state.projectiles.find((p) => p.id === pose.id);
-    if (!projectile) {
-      // Non-simulated on the replica: only position + velocity feed the visual
-      // (which derives orientation from velocity); the rest are inert placeholders.
-      projectile = {
-        id: pose.id,
-        position: new THREE.Vector3(pose.x, pose.y, pose.z),
-        velocity: new THREE.Vector3(pose.vx, pose.vy, pose.vz),
-        yaw: 0,
-        pitch: 0,
-        damage: 0,
-        knockback: 0,
-        fromPlayer: true,
-        ttl: 999
-      };
-      state.projectiles.push(projectile);
-    } else {
-      projectile.position.set(pose.x, pose.y, pose.z);
-      projectile.velocity.set(pose.vx, pose.vy, pose.vz);
-    }
-  }
-
-  function upsertReplicaMob(pose: MobPose): MobState {
-    let mob = state.mobs.find((m) => m.id === pose.id);
-    if (!mob) {
-      const kind = (MOB_TEMPLATES[pose.kind as MobKind] ? pose.kind : "zombie") as MobKind;
-      const template = MOB_TEMPLATES[kind];
-      mob = {
-        id: pose.id,
-        kind,
-        hostile: pose.hostile,
-        faction: FACTION_BY_KIND[kind],
-        targetId: null,
-        retargetTimer: 0,
-        hp: pose.hp,
-        position: new THREE.Vector3(pose.x, pose.y, pose.z),
-        direction: new THREE.Vector3(1, 0, 0),
-        yaw: pose.yaw,
-        turnTimer: 0,
-        speed: template.speed,
-        moveSpeed: pose.moveSpeed,
-        detectRange: template.detectRange,
-        attackDamage: 0,
-        attackCooldown: 1,
-        attackTimer: 0,
-        halfHeight: mobHalfHeight(kind),
-        bobSeed: pose.id * 0.7,
-        fedTimer: 0,
-        ageTimer: 0
-      };
-      state.mobs.push(mob);
-    }
-    mob.hp = pose.hp;
-    mob.moveSpeed = pose.moveSpeed;
-    let buffer = mobBuffers.get(pose.id);
-    if (!buffer) {
-      buffer = createPoseBuffer();
-      mobBuffers.set(pose.id, buffer);
-    }
-    return mob;
-  }
-
-  const cellOf = (idx: number) => {
-    const layer = state.world.sizeX * state.world.sizeZ;
-    const y = Math.floor(idx / layer);
-    const rem = idx - y * layer;
-    const z = Math.floor(rem / state.world.sizeX);
-    const x = rem - z * state.world.sizeX;
-    return { x, y, z };
-  };
-
-  /** Hand a rejected place's stack back; a full inventory drops it silently (the next full delta reconciles). */
-  const refundToInventory = (refund: PredictionRefund) => {
-    const updated = adjustSlotCount(self.inventory, refund.itemId, refund.count, self.selectedSlot);
-    if (updated) self.inventory = updated;
-  };
-
-  /** Undo one predicted cell through the relight chokepoint (a predicted chest also brought a fresh container). */
-  const revertPredictedEdit = (edit: { idx: number; block: number; prev: number }) => {
-    const { x, y, z } = cellOf(edit.idx);
-    if (edit.block === BlockId.Chest) state.containers.delete(edit.idx);
-    state.blockChanges.set(x, y, z, edit.prev as never);
-  };
-
-  const applyBlocks = (blocks: Array<[number, number]>) => {
-    for (const [idx, block] of blocks) {
-      // The journal is the authority: it confirms matching predictions (skip
-      // the redundant rewrite) and overrides losing ones — refund now (an
-      // inventorySlots delta in the same tick wins over this anyway) and
-      // revert the dropped prediction's unconfirmed sibling cells (a door's
-      // other half): the server's placement may have failed entirely, and a
-      // same-batch server write to a reverted cell still lands afterward.
-      const { refunds, reverts } = ledger.onJournal(idx, block);
-      for (const refund of refunds) refundToInventory(refund);
-      for (const edit of reverts) revertPredictedEdit(edit);
-      const { x, y, z } = cellOf(idx);
-      if (state.world.get(x, y, z) !== block) state.blockChanges.set(x, y, z, block as never); // relights locally too
-    }
-    state.blockChanges.drainEditsDetailed(); // server writes must never register as predictions
   };
 
   function onMessage(message: ServerMessage | WorldSync): void {
     switch (message.t) {
-      case "worldSync": {
+      case "worldSync":
         // A sync for a dimension we're no longer in is a stale resync that
         // raced a travel swap — applying it would write the wrong world's
         // block diff into this replica.
-        if (message.dimension !== state.dimension) return;
-        applyWorldSync(message);
+        if (message.dimension !== replica.state.dimension) return;
+        // A (re)sync follows a gap that is not jitter — don't let it poison the window.
+        delayCtl.reset();
+        serverTickTimeMs = message.tick * TICK_SECONDS * 1000;
+        replica.applyWorldSync(message);
         setStatus("online");
         return;
-      }
       case "tick": {
         delayCtl.onTickArrival(performance.now(), message.n);
         serverTickTimeMs = message.n * TICK_SECONDS * 1000;
-        if (message.blocks) applyBlocks(message.blocks);
-        if (message.day !== undefined) state.dayClock = message.day;
-        if (message.self) applySelfDelta(self, message.self);
-        for (const pose of message.pp) {
-          // Tick poses are dimension-scoped by the server: anyone in `pp` is in OUR space.
-          upsertRemotePlayer(pose.id, names.get(pose.id) ?? "player", state.dimension);
-          let buffer = playerBuffers.get(pose.id);
-          if (!buffer) {
-            buffer = createPoseBuffer();
-            playerBuffers.set(pose.id, buffer);
-          }
-          buffer.push({ tMs: serverTickTimeMs, ...pose });
-        }
-        for (const pose of message.mp) {
-          upsertReplicaMob(pose);
-          mobBuffers.get(pose.id)?.push({ tMs: serverTickTimeMs, x: pose.x, y: pose.y, z: pose.z, yaw: pose.yaw });
-        }
-        if (message.vp) for (const pose of message.vp) upsertReplicaVehicle(pose);
-        if (message.prj) applyProjectiles(message.prj);
-        const evNow = performance.now();
-        for (const gameEvent of message.ev) {
-          const ev = gameEvent as AttributedGameEvent;
-          // Own block-edit echoes at predicted cells were already presented
-          // at click time — swallowing the echo prevents the doubled sound/
-          // particles. Other players' edits (and own non-predicted ones)
-          // flow through untouched.
-          if (
-            (ev.type === "blockPlaced" || ev.type === "blockBroken") &&
-            ev.playerId === playerId &&
-            ledger.shouldSuppress(state.world.index(ev.x, ev.y, ev.z), evNow)
-          ) {
-            continue;
-          }
-          // Own swing echoes: the synthetic swing already played at click time.
-          if (ev.type === "attackSwung" && ev.playerId === playerId) continue;
-          pendingEvents.push(ev);
-          callbacks.onEvent?.(ev);
-        }
+        if (message.blocks) replica.applyBlocks(message.blocks);
+        if (message.day !== undefined) replica.state.dayClock = message.day;
+        if (message.self) applySelfDelta(replica.self, message.self);
+        replica.applyPlayerPoses(message.pp, serverTickTimeMs);
+        replica.applyMobPoses(message.mp, serverTickTimeMs);
+        if (message.vp) replica.applyVehicles(message.vp);
+        if (message.prj) replica.applyProjectiles(message.prj);
+        const nowMs = performance.now();
+        for (const event of message.ev) if (!replica.isOwnEcho(event, nowMs)) present(event);
         return;
       }
-      case "mobsKeyframe": {
-        const alive = new Set(message.mobs.map((m) => m.id));
-        state.mobs = state.mobs.filter((m) => alive.has(m.id));
-        for (const id of [...mobBuffers.keys()]) if (!alive.has(id)) mobBuffers.delete(id);
-        const tMs = message.n * TICK_SECONDS * 1000;
-        for (const pose of message.mobs) {
-          upsertReplicaMob(pose);
-          mobBuffers.get(pose.id)?.push({ tMs, x: pose.x, y: pose.y, z: pose.z, yaw: pose.yaw });
-        }
+      case "mobsKeyframe":
+        replica.applyMobsKeyframe(message.mobs, message.n * TICK_SECONDS * 1000);
         return;
-      }
-      case "playerJoined": {
-        upsertRemotePlayer(message.player.id, message.player.name, message.player.dim);
-        const joined = state.players.get(message.player.id);
-        joined?.position.set(message.player.x, message.player.y, message.player.z);
+      case "playerJoined":
+        replica.playerJoined(message.player);
         return;
-      }
-      case "playerLeft": {
-        if (message.id !== playerId) engine.removePlayer(message.id);
-        playerBuffers.delete(message.id);
-        dims.delete(message.id);
-        dropRosterEchoes();
-        notifyRoster();
+      case "playerLeft":
+        replica.playerLeft(message.id);
         return;
-      }
-      case "dim": {
-        adoptDimension(message.dimension, message.tick, message.dayClock);
+      case "dim":
+        travelTo(message.dimension, message.tick, message.dayClock);
         return;
-      }
-      case "playerDim": {
-        // Someone ELSE changed dimension (our own travel rides the dim +
-        // worldSync pair above). Prune their avatar if they left our space;
-        // if they entered it, the very next tick's pose stream re-adds them
-        // at their real spot (adding here would flash them at world spawn).
-        if (message.id === playerId) return;
-        dims.set(message.id, message.dimension);
-        if (message.dimension !== state.dimension && state.players.has(message.id)) {
-          engine.removePlayer(message.id);
-          dropRosterEchoes();
-        }
-        if (message.dimension !== state.dimension) playerBuffers.delete(message.id);
-        const ev: GameEvent = { type: "playerDimension", playerId: message.id, dimension: message.dimension };
-        pendingEvents.push(ev);
-        callbacks.onEvent?.(ev);
-        notifyRoster();
+      case "playerDim":
+        if (message.id === playerId) return; // our own travel is the dim + worldSync pair above
+        replica.playerChangedDimension(message.id, message.dimension);
+        present({ type: "playerDimension", playerId: message.id, dimension: message.dimension });
         return;
-      }
-      case "container": {
-        for (const { index, slots } of readContainers({ blockEntities: [message] })) state.containers.set(index, slots);
+      case "container":
+        replica.applyContainer(message);
         return;
-      }
       case "chat":
         callbacks.onChat?.(message);
         for (const listener of chatListeners) listener(message);
@@ -607,8 +273,8 @@ export async function connectNetworkSession(
         clock.onPong(message.tMs, performance.now(), message.serverTick);
         return;
       case "forcePose":
-        self.position.set(message.x, message.y, message.z);
-        self.velocity.set(0, 0, 0);
+        replica.self.position.set(message.x, message.y, message.z);
+        replica.self.velocity.set(0, 0, 0);
         return;
       case "welcome":
         return;
@@ -633,9 +299,15 @@ export async function connectNetworkSession(
       encodeClientMessage({
         t: "cmd",
         seq,
-        d: state.dimension,
+        d: replica.state.dimension,
         cmd: command,
-        pose: { x: qPos(self.position.x), y: qPos(self.position.y), z: qPos(self.position.z), yaw: qAng(self.yaw), pitch: qAng(self.pitch) },
+        pose: {
+          x: qPos(replica.self.position.x),
+          y: qPos(replica.self.position.y),
+          z: qPos(replica.self.position.z),
+          yaw: qAng(replica.self.yaw),
+          pitch: qAng(replica.self.pitch)
+        },
         ...(command.type === "attack" && lastRenderTimeMs !== null ? { view: Math.round(Math.max(0, lastRenderTimeMs)) } : {})
       })
     );
@@ -644,7 +316,7 @@ export async function connectNetworkSession(
   const session: NetworkSession = {
     // A getter, not a snapshot: dimension travel rebinds the engine.
     get engine() {
-      return engine;
+      return replica.engine;
     },
     playerId,
     role: welcome.role,
@@ -660,21 +332,21 @@ export async function connectNetworkSession(
       rosterListeners.add(listener);
       return () => rosterListeners.delete(listener);
     },
-    roster: () => [...dims.entries()].map(([id, dimension]) => ({ id, name: names.get(id) ?? "player", dimension })),
+    roster: () => replica.roster(),
     kick(targetId) {
       if (targetId !== playerId) connection.send(encodeClientMessage({ t: "kick", targetId }));
     },
-    drainEvents: () => pendingEvents.splice(0, pendingEvents.length),
+    drainEvents: () => replica.events.splice(0),
     status: () => status,
     rttMs: () => clock.rttMs(),
-    playerName: (id) => names.get(id) ?? "player",
+    playerName: (id) => replica.playerName(id),
 
     dispatch(command) {
-      engine.dispatch(command); // routeDispatch handles the local/network split
+      replica.engine.dispatch(command); // routeDispatch handles the local/network split
     },
 
     applyLook(deltaYaw, deltaPitch) {
-      engine.applyLook(deltaYaw, deltaPitch);
+      replica.engine.applyLook(deltaYaw, deltaPitch);
     },
 
     sendChat(text) {
@@ -690,62 +362,34 @@ export async function connectNetworkSession(
       jitterMs: delayCtl.jitterMs(),
       interpDelayMs: delayCtl.currentDelayMs(),
       ...traffic.rates(),
-      pendingPredictions: ledger.size()
+      pendingPredictions: replica.pendingPredictions()
     }),
 
     afterFrame(nowMs) {
       traffic.roll(nowMs);
       const open = connection.isOpen();
-      // Predictive-mining capture: any journal entries at this point are
-      // breaks the replica step just committed (placement and server writes
-      // drain inline where they happen). While disconnected the server can't
-      // hear the mineHeld stream, so an offline break would ghost forever —
-      // undo it on the spot instead of ledgering it.
-      const mined = state.blockChanges.drainEditsDetailed().filter((e) => e.block !== e.prev);
-      if (mined.length > 0) {
-        if (open && status === "online") {
-          ledger.add("break", mined, null, performance.now(), clock.rttMs());
-        } else {
-          for (const edit of [...mined].reverse()) {
-            const { x, y, z } = cellOf(edit.idx);
-            state.blockChanges.set(x, y, z, edit.prev as never);
-          }
-          state.blockChanges.drainEditsDetailed();
-        }
-      }
-      // Expired predictions: the server neither confirmed nor overrode in
-      // time (a rejected place, a lost cmd). Revert newest-first through the
-      // same chokepoint that applied them — relighting rides along — and hand
-      // the stack back. The echo-suppress window deliberately outlives this:
-      // a late confirm re-applies via the journal without a doubled sound.
-      for (const prediction of ledger.expire(performance.now())) {
-        for (const edit of [...prediction.edits].reverse()) {
-          if (!edit.confirmed) revertPredictedEdit(edit);
-        }
-        if (prediction.refund) refundToInventory(prediction.refund);
-        state.blockChanges.drainEditsDetailed(); // reverts aren't predictions either
-      }
+      replica.settlePredictions(performance.now(), clock.rttMs(), open && status === "online");
       // Pose stream at tick rate — but NOT while a travel swap awaits its
       // worldSync: the fresh replica seated `self` at a generic spawn, and
       // streaming that transient position can walk the server player out of
       // the arrival portal (clearing the latch — an idle player then re-dwells
       // and ping-pongs between dimensions).
-      if (open && !adoptSelfFromSync && nowMs - lastPoseSentMs >= TICK_SECONDS * 1000) {
+      if (open && !replica.awaitingArrival && nowMs - lastPoseSentMs >= TICK_SECONDS * 1000) {
         lastPoseSentMs = nowMs;
         seq += 1;
         connection.send(
           encodeClientMessage({
             t: "pose",
             seq,
-            d: state.dimension,
-            x: qPos(self.position.x),
-            y: qPos(self.position.y),
-            z: qPos(self.position.z),
-            yaw: qAng(self.yaw),
-            pitch: qAng(self.pitch),
-            onGround: self.onGround,
-            move: self.input.move,
-            mineHeld: self.input.mineHeld
+            d: replica.state.dimension,
+            x: qPos(replica.self.position.x),
+            y: qPos(replica.self.position.y),
+            z: qPos(replica.self.position.z),
+            yaw: qAng(replica.self.yaw),
+            pitch: qAng(replica.self.pitch),
+            onGround: replica.self.onGround,
+            move: replica.self.input.move,
+            mineHeld: replica.self.input.mineHeld
           })
         );
       }
@@ -760,23 +404,7 @@ export async function connectNetworkSession(
       // the mobs on screen are the ones THIS sample time drew. Only trusted
       // once the clock is synced — until then attacks go out unstamped.
       if (clock.ready()) lastRenderTimeMs = renderTime;
-      for (const [id, buffer] of playerBuffers) {
-        const player = state.players.get(id);
-        const pose = buffer.sample(renderTime);
-        if (player && pose) {
-          player.position.set(pose.x, pose.y, pose.z);
-          player.yaw = pose.yaw;
-          player.pitch = pose.pitch;
-        }
-      }
-      for (const [id, buffer] of mobBuffers) {
-        const mob = state.mobs.find((m) => m.id === id);
-        const pose = buffer.sample(renderTime);
-        if (mob && pose) {
-          mob.position.set(pose.x, pose.y, pose.z);
-          mob.yaw = pose.yaw;
-        }
-      }
+      replica.sample(renderTime);
     },
 
     dispose: connection.dispose
