@@ -73,6 +73,44 @@ async function makeRoom(worldId = "w1") {
   return { room, persistence };
 }
 
+describe("a client that falls behind for a moment", () => {
+  test("still learns of a raft placed and an arrow gone while its positions were left out", async () => {
+    const { room } = await makeRoom();
+    const a = fakeSink();
+    let buffered = 0;
+    a.bufferedAmount = () => buffered;
+    await room.join(claimsFor("alice", "w1"), a);
+    const { state } = room.engine;
+    const roomTick = () => (room as unknown as { tick(dt: number): void }).tick(0.05);
+    state.projectiles.push({
+      id: 99,
+      position: new THREE.Vector3(5, 100, 5),
+      velocity: new THREE.Vector3(8, 0, 0),
+      yaw: 0
+    } as (typeof state.projectiles)[number]);
+    roomTick();
+    expect(a.messagesOf("tick").at(-1)?.prj).toHaveLength(1);
+
+    buffered = 512 * 1024; // past the point where positions are left out, short of missing whole frames
+    restoreVehicle(state, "raft", 10, 41, 12, 0);
+    state.projectiles.length = 0;
+    roomTick();
+    expect(a.messagesOf("tick").at(-1)?.vp).toBeUndefined();
+
+    buffered = 0;
+    roomTick();
+    expect(
+      a
+        .messagesOf("tick")
+        .at(-1)
+        ?.vp?.map((pose) => pose.id)
+    ).toEqual([state.vehicles[0].id]);
+    expect(a.messagesOf("tick").at(-1)?.prj).toEqual([]); // absence is what removes the arrow
+    roomTick();
+    expect(a.messagesOf("tick").at(-1)?.vp).toBeUndefined(); // once is enough
+  });
+});
+
 describe("room lifecycle", () => {
   test("join → welcome + gzipped world sync; a second join is announced to the first", async () => {
     const { room } = await makeRoom();

@@ -81,6 +81,8 @@ type ClientConn = {
   dimension: DimensionId;
   /** A tick went by without its frame. Nothing repeats what that one carried, so the next frame comes with a whole worldSync. */
   missedFrame: boolean;
+  /** Their last frame left positions out to save bandwidth. Vehicles and arrows aren't repeated either, so the next frame has them all. */
+  owedPositions: boolean;
   sink: ClientSink;
   /** Highest pose seq applied (stale/replayed packets drop). */
   poseSeq: number;
@@ -518,6 +520,7 @@ export class Room {
       role: claims.role,
       dimension: shard.dimension,
       missedFrame: false,
+      owedPositions: false,
       sink,
       poseSeq: -1,
       lastPoseTick: this.tickCount,
@@ -915,10 +918,13 @@ export class Room {
       conn.slowStrikes = 0;
       const shed = buffered > BACKPRESSURE_SOFT_BYTES;
       if (conn.missedFrame && !shed) this.resync(conn);
+      const catchUp = conn.owedPositions && !shed;
+      conn.owedPositions = shed;
       const data = perShard.get(conn.dimension)!; // no one changes shards between the step and here
       this.sendOpenContainer(conn); // ahead of the tick that opens the panel, which then never shows an empty chest
       const player = this.shardOf(conn).engine.state.players.get(conn.playerId);
       const self = player ? buildSelfDelta(player, conn.sentSelf) : null;
+      const vehiclePoses = catchUp ? this.shardOf(conn).engine.state.vehicles.map(vehiclePoseOf) : data.vehiclePoses;
       const message: TickMessage = {
         t: "tick",
         n: this.tickCount,
@@ -926,8 +932,8 @@ export class Room {
         ev: eventsFor(conn.playerId, data.events),
         pp: shed ? [] : this.collectPlayerPoses(this.shardOf(conn), conn.playerId),
         mp: shed ? [] : data.mobPoses,
-        ...(!shed && data.vehiclePoses.length > 0 ? { vp: data.vehiclePoses } : {}),
-        ...(!shed && data.includeProjectiles ? { prj: data.projectilePoses } : {}),
+        ...(!shed && vehiclePoses.length > 0 ? { vp: vehiclePoses } : {}),
+        ...(!shed && (catchUp || data.includeProjectiles) ? { prj: data.projectilePoses } : {}),
         ...(day !== undefined ? { day } : {}),
         ...(self ? { self } : {})
       };

@@ -142,7 +142,8 @@ else gets `playerDim { id, dimension }` (roster tag, toast, and replica
 prune/adopt of that player's avatar).
 
 Backpressure: past 256 KB buffered, a client's `pp`/`mp`/`vp`/`prj` are shed
-(events and `self` still flow); past 1 MB it gets no frames at all, and sustained
+(events and `self` still flow), and its next full frame carries every vehicle and
+arrow, since no keyframe repeats those; past 1 MB it gets no frames at all, and sustained
 that is a `4008` kick. No later frame repeats what a skipped one carried, so a
 client that drains in time is sent a fresh `worldSync` along with its next frame.
 The same goes for everyone in the room after a tick that failed on the server.
