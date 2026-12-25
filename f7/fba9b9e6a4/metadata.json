@@ -1,0 +1,29 @@
+{
+  "cli_version": "0.7.5",
+  "checkpoint_id": "f7fba9b9e6a4",
+  "strategy": "manual-commit",
+  "branch": "feat/fast-robust-elegant",
+  "checkpoints_count": 1,
+  "files_touched": [
+    "components/MinecraftGame.tsx",
+    "docs/architecture.md",
+    "e2e/resilience.e2e.ts",
+    "lib/game/useMinecraftGame.ts",
+    "lib/net/NetworkSession.ts"
+  ],
+  "sessions": [
+    {
+      "metadata": "/f7/fba9b9e6a4/0/metadata.json",
+      "transcript": "/f7/fba9b9e6a4/0/full.jsonl",
+      "content_hash": "/f7/fba9b9e6a4/0/content_hash.txt",
+      "prompt": "/f7/fba9b9e6a4/0/prompt.txt"
+    }
+  ],
+  "token_usage": {
+    "input_tokens": 338,
+    "cache_creation_tokens": 1970368,
+    "cache_read_tokens": 37272966,
+    "output_tokens": 374611,
+    "api_call_count": 163
+  }
+}
