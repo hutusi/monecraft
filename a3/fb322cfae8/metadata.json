@@ -1,0 +1,27 @@
+{
+  "cli_version": "0.7.5",
+  "checkpoint_id": "a3fb322cfae8",
+  "strategy": "manual-commit",
+  "branch": "feat/password-reset",
+  "checkpoints_count": 0,
+  "files_touched": [
+    "CHANGELOG.md",
+    "app/hud.css",
+    "app/menu.css"
+  ],
+  "sessions": [
+    {
+      "metadata": "/a3/fb322cfae8/0/metadata.json",
+      "transcript": "/a3/fb322cfae8/0/full.jsonl",
+      "content_hash": "/a3/fb322cfae8/0/content_hash.txt",
+      "prompt": "/a3/fb322cfae8/0/prompt.txt"
+    }
+  ],
+  "token_usage": {
+    "input_tokens": 62,
+    "cache_creation_tokens": 121742,
+    "cache_read_tokens": 4003235,
+    "output_tokens": 49989,
+    "api_call_count": 27
+  }
+}
