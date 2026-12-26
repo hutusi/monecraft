@@ -6,6 +6,7 @@ import { EVENT_SCOPE } from "@/lib/game/engine/eventScope";
 import { pushMob } from "@/lib/game/engine/systems/spawnDirector";
 import { restoreVehicle } from "@/lib/game/engine/systems/vehicles";
 import { ARMOR_SLOTS, createEmptySlot, createSlot, ITEM_DEFS } from "@/lib/game/items";
+import { createScreenWatch } from "@/lib/game/play/screenWatch";
 import { TRADES, tradeProfession } from "@/lib/game/trades";
 import type { InventorySlot } from "@/lib/game/types";
 import { drainEvents, openOnlineRoom, tickRoom, type OnlinePlayer, type OnlineRoom } from "./testSupport";
@@ -495,6 +496,25 @@ describe("a server restart", () => {
 });
 
 describe("catching up after a dropped frame", () => {
+  test("a chest that opened meanwhile still frees the cursor", async () => {
+    online = await openOnlineRoom();
+    const alice = await online.join("alice", "owner");
+    await standBefore(alice, BlockId.Chest);
+    drainEvents(alice);
+    let freed = 0;
+    const watch = createScreenWatch(() => (freed += 1));
+    watch(alice.session.engine.state);
+    alice.lineFull = true;
+    await rightClick(alice);
+    expect(alice.there.openContainerIndex).not.toBeNull();
+    alice.lineFull = false;
+    await online.exchange(2);
+    expect(drainEvents(alice).map((event) => event.type)).not.toContain("openedContainer"); // that news is gone for good
+    expect(screenOf(alice).container).toHaveLength(CHEST_SLOTS);
+    watch(alice.session.engine.state);
+    expect(freed).toBe(1);
+  });
+
   test("a jump goes on where it was", async () => {
     online = await openOnlineRoom();
     const alice = await online.join("alice", "owner");
