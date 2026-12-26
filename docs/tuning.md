@@ -564,7 +564,7 @@ None affect single-player, and none are save-sensitive.
   stay server-owned, so pickup feedback is delta-bound (~RTT).
 - **Clock sync** (`lib/net/clock.ts`) — `OFFSET_WINDOW_SIZE` (`16` pongs
   considered for the NTP-style min-RTT offset pick), `OFFSET_SLEW_MS_PER_SEC`
-  (`40`), `OFFSET_SNAP_MS` (`250` — bigger errors snap: first fix, reconnect).
+  (`40`), `OFFSET_SNAP_MS` (`250` — bigger errors snap). A reconnect starts over.
   The client pings at `PING_INTERVAL_MS` (`1000`, `NetworkSession.ts`).
 - **Wire size** — replicated poses quantize before serialization (`qPos` 2
   decimals for positions/velocities, `qAng` 3 for angles — `lib/net/codec.ts`;

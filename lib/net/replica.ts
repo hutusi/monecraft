@@ -110,8 +110,12 @@ export class Replica {
     state.containers.clear();
     for (const { index, slots } of readContainers(sync)) state.containers.set(index, slots);
     state.lootedWorldgenChests = new Set(sync.lootedChests);
-    state.mobs = [];
+    // Where everyone was is timed by the server's ticks. A restarted server counts
+    // from zero again, and a buffer takes nothing older than what it holds: keep
+    // one, and that friend stands still until the new server has outlived the old.
+    this.playerBuffers.clear();
     this.mobBuffers.clear();
+    state.mobs = [];
     for (const pose of sync.liveMobs) this.upsertMob(pose);
     // Vehicles and in-flight arrows are replicated in (never simulated on the
     // replica); the join sync is their keyframe. Both were dropped in v1.

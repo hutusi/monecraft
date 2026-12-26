@@ -156,7 +156,9 @@ walks a back-off ladder (`RECONNECT_DELAYS_MS` = 1/2/4/8/8 s), minting a
 **fresh** ticket each rung (the 60 s TTL kills a stale one) and doing a whole
 new `hello` → `welcome` → world-sync — a reconnect is an ordinary join on a
 new socket, not a special frame, so the server's `join` already re-syncs the
-same room in place. The server closes the player's _previous_ socket with
+same room in place. It may be a **new server**, whose tick numbers start again
+at zero, so the client forgets everything timed by the old ones: its clock, the
+attack `view` stamp and the poses it interpolates between. The server closes the player's _previous_ socket with
 `4003` when the new one lands (see the table). `resync` stays the same-socket
 path (a client that's still connected but suspects drift asks for a fresh
 world-sync + keyframe). Fatal closes are not retried; after the ladder is

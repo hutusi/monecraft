@@ -110,34 +110,50 @@ export type OnlinePlayer = {
 };
 
 export type OnlineRoom = {
-  room: Room;
+  /** The room as it is now: a restart replaces it. */
+  readonly room: Room;
   join(id: string, role?: "owner" | "member"): Promise<OnlinePlayer>;
   /** Lets everything in flight land, runs one tick, and lets that land too. */
   exchange(ticks?: number): Promise<void>;
+  /** A deploy: the server saves and goes, a new one starts from that save, and everyone's session finds its way back. */
+  restart(): Promise<void>;
   close(): void;
 };
 
 export async function openOnlineRoom(worldId = "w1"): Promise<OnlineRoom> {
   const persistence = createMemoryPersistence();
-  const room = new Room((await persistence.loadWorld(worldId))!, persistence, () => 0, { worldSize: SMALL_WORLD });
-  room.engine.state.mobs = []; // with no land they would all start on top of the players; a test adds the ones it needs
+  const boot = async () => {
+    const booted = new Room((await persistence.loadWorld(worldId))!, persistence, () => 0, { worldSize: SMALL_WORLD });
+    booted.engine.state.mobs = []; // with no land they would all start on top of the players; a test adds the ones it needs
+    return booted;
+  };
+  let room = await boot();
   const players: OnlinePlayer[] = [];
   const { later, settle } = createWire();
+  const untilOnline = async (id: string, session: NetworkSession, withinMs: number) => {
+    const deadline = Date.now() + withinMs;
+    while (session.status() !== "online") {
+      if (Date.now() > deadline) throw new Error(`${id} never got online: ${session.status()}`);
+      await settle();
+    }
+  };
 
   return {
-    room,
+    get room() {
+      return room;
+    },
     async join(id, role = "member") {
       const session = await connectNetworkSession(
         "ws://room",
         "ticket",
         {},
-        { makeSocket: () => socketInto(room, claimsFor(id, worldId, role), later), worldSize: SMALL_WORLD }
+        {
+          makeSocket: () => socketInto(room, claimsFor(id, worldId, role), later),
+          reconnect: async () => ({ url: "ws://room", ticket: "ticket" }),
+          worldSize: SMALL_WORLD
+        }
       );
-      const deadline = Date.now() + 1000;
-      while (session.status() !== "online") {
-        if (Date.now() > deadline) throw new Error(`${id} never got online: ${session.status()}`);
-        await settle();
-      }
+      await untilOnline(id, session, 1000);
       const player: OnlinePlayer = {
         id,
         session,
@@ -157,6 +173,12 @@ export async function openOnlineRoom(worldId = "w1"): Promise<OnlineRoom> {
         tickRoom(room);
         await settle();
       }
+    },
+    async restart() {
+      await room.shutdown();
+      room = await boot();
+      await settle(); // the news that the old one is gone
+      for (const { id, session } of players) await untilOnline(id, session, 5000); // the first retry waits a second
     },
     close() {
       for (const { session } of players) session.dispose();

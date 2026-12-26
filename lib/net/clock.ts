@@ -8,7 +8,8 @@ import { TICK_SECONDS } from "@/lib/game/engine/tickDriver";
  * A pure EWMA offset wobbles with every jittery pong, and the interpolation
  * render clock wobbles with it; the min-RTT pick stays put. The applied
  * offset slews toward the target (no visible time-warp) and snaps only on
- * big discontinuities (first sample, reconnect).
+ * big discontinuities. A reconnect resets it: a restarted server counts its
+ * ticks from zero, and the old one's best samples would win for a whole window.
  */
 export type ClockSync = {
   /** Feed one pong (echoes the ping's send time + the server's tick). */
@@ -19,13 +20,15 @@ export type ClockSync = {
   rttMs(): number;
   /** True once at least one pong has been folded in. */
   ready(): boolean;
+  /** Forget what time the server had: the next pong may come from one that started over. Keeps the round trip as a guess until then. */
+  reset(): void;
 };
 
 /** Pong samples considered for the min-RTT offset pick (16 × 1 s ping cadence ≈ 16 s of memory). */
 export const OFFSET_WINDOW_SIZE = 16;
 /** How fast the applied offset chases the target (ms of correction per second). */
 export const OFFSET_SLEW_MS_PER_SEC = 40;
-/** Offset error beyond this snaps instead of slewing (reconnects, first fix). */
+/** Offset error beyond this snaps instead of slewing. */
 export const OFFSET_SNAP_MS = 250;
 
 export function createClockSync(alpha = 0.2): ClockSync {
@@ -71,6 +74,12 @@ export function createClockSync(alpha = 0.2): ClockSync {
 
     ready() {
       return samples > 0;
+    },
+
+    reset() {
+      samples = 0;
+      window.length = 0;
+      lastSlewMs = null;
     }
   };
 }

@@ -154,6 +154,11 @@ export async function connectNetworkSession(
       onStatus: setStatus,
       onMessage,
       onResumed(resumed) {
+        // It may be a new server with its own time: ask for that at once, and
+        // stamp no attack with the old one's until it has answered.
+        clock.reset();
+        lastRenderTimeMs = null;
+        lastPingMs = Number.NEGATIVE_INFINITY;
         // Same room, same id: keep the replica; the world-sync that follows
         // re-seeds it. Just refresh the roster and the server-time anchor.
         // EXCEPT when the server has us in another dimension (a drop raced a
