@@ -590,6 +590,23 @@ describe("the end of a game online", () => {
     expect(pausesNow(alice)).toBe(true);
   });
 
+  test("a player whose frame was dropped just then still gets the victory screen, once", async () => {
+    online = await openOnlineRoom();
+    const alice = await online.join("alice", "owner");
+    const { state } = online.room.engine;
+    pushMob(state, "boss", true, 40, 60, 40, () => 0.5);
+    alice.lineFull = true;
+    inside().removeMobAt(state.mobs.length - 1);
+    await online.exchange();
+    expect(screenOf(alice).victory).toBe(false); // they can't know yet
+    alice.lineFull = false;
+    await online.exchange();
+    expect(screenOf(alice).victory).toBe(true);
+    alice.session.dispatch({ type: "dismissVictory" });
+    await online.exchange(3);
+    expect(screenOf(alice).victory).toBe(false);
+  });
+
   test("dying in a hardcore world is game over for that player, also after rejoining", async () => {
     online = await openOnlineRoom({ hardcore: true });
     const alice = await online.join("alice", "owner");
