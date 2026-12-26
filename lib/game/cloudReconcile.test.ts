@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import type { PullDecision } from "@/lib/game/cloudSaves";
+import type { LocalCopy, PullDecision } from "@/lib/game/cloudSaves";
 import { UnreadableSaveError } from "@/lib/game/save";
 import type { SaveData } from "@/lib/game/types";
 import { reconcileCloudSave, replaceWithCloudCopy } from "./cloudReconcile";
@@ -22,8 +22,8 @@ function harness(opts: { local: SaveData | null | Error; pull: "adopt" | "keep-l
       },
       backup: async (key: string) => void log.push(`backup ${key}`)
     },
-    pull: async (cloudId: string, scope: string, hasLocalSave: boolean): Promise<PullDecision> => {
-      log.push(`pull ${cloudId} for ${scope}, local save: ${hasLocalSave}`);
+    pull: async (cloudId: string, scope: string, local: LocalCopy): Promise<PullDecision> => {
+      log.push(`pull ${cloudId} for ${scope}, local: ${local}`);
       if (opts.pull instanceof Error) throw opts.pull;
       if (opts.pull === "adopt") return { kind: "adopt", save: CLOUD, commitCursor };
       if (opts.pull === "conflict") return { kind: "conflict", cloudSave: CLOUD, commitCursor };
@@ -48,19 +48,19 @@ describe("opening a cloud-linked world", () => {
   test("a newer cloud save is written down before the cursor says we have it", async () => {
     const { log, open } = harness({ local: LOCAL, pull: "adopt" });
     expect(await open()).toBeUndefined();
-    expect(log).toEqual(["pull c1 for w1, local save: true", "write w1 2", "cursor"]);
+    expect(log).toEqual(["pull c1 for w1, local: saved", "write w1 2", "cursor"]);
   });
 
   test("if that write fails, the cursor stays and the world still opens", async () => {
     const { log, open } = harness({ local: null, pull: "adopt", writeFails: true });
     expect(await open()).toBeUndefined();
-    expect(log).toEqual(["pull c1 for w1, local save: false", "write w1 2"]);
+    expect(log).toEqual(["pull c1 for w1, local: none", "write w1 2"]);
   });
 
   test("our own newer save is left alone", async () => {
     const { log, open } = harness({ local: LOCAL, pull: "keep-local" });
     expect(await open()).toBeUndefined();
-    expect(log).toEqual(["pull c1 for w1, local save: true"]);
+    expect(log).toEqual(["pull c1 for w1, local: saved"]);
   });
 
   test("when nobody can tell, the player's answer decides and the cursor follows", async () => {
@@ -87,7 +87,7 @@ describe("opening a cloud-linked world", () => {
   test("a world that was just reset isn't missing its save", async () => {
     const { log, open } = harness({ local: null, reset: true, pull: "keep-local" });
     expect(await open()).toBeUndefined();
-    expect(log).toEqual(["pull c1 for w1, local save: true"]);
+    expect(log).toEqual(["pull c1 for w1, local: reset"]);
     const offline = harness({ local: null, reset: true, pull: new UnreadableSaveError("unavailable") });
     expect(await offline.open()).toBeUndefined();
   });
@@ -103,13 +103,13 @@ describe("loading the cloud copy over a damaged local one", () => {
   test("backs the damaged one up first", async () => {
     const { log, replace } = harness({ local: LOCAL, pull: "adopt" });
     await replace();
-    expect(log).toEqual(["pull c1 for w1, local save: false", "backup w1", "write w1 2", "cursor"]);
+    expect(log).toEqual(["pull c1 for w1, local: none", "backup w1", "write w1 2", "cursor"]);
   });
 
   test("leaves it untouched when the account has nothing to offer", async () => {
     const { log, replace } = harness({ local: LOCAL, pull: "keep-local" });
     expect(replace()).rejects.toThrow("no cloud copy");
     await Bun.sleep(0);
-    expect(log).toEqual(["pull c1 for w1, local save: false"]);
+    expect(log).toEqual(["pull c1 for w1, local: none"]);
   });
 });

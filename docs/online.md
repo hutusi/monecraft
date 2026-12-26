@@ -142,7 +142,10 @@ save) and several fire together — backgrounding a phone raises both
 (`lib/game/cloudPushQueue.ts`): one upload in flight, the newest snapshot
 queued behind it, superseded snapshots dropped. Unqueued, they raced with the
 same base revision and the loser's 409 latched sync off — a device switching
-off its own sync by conflicting with itself. The snapshot is serialized when a
+off its own sync by conflicting with itself. That queue belongs to one mounted
+game; `pushSave` itself also takes turns per local copy, since leaving a world and
+coming back starts a new game while the old one's last upload may still be on its
+way. The snapshot is serialized when a
 push is _requested_, not when it runs, so the unload flush uploads the state as
 of the unload. The reconcile's `commitCursor()` is likewise the caller's to
 call **after** the local write commits: the cursor claims this device HOLDS
@@ -197,16 +200,21 @@ state, and it shouldn't trust the row on the far side.
   so a world you played offline keeps its newer local progress instead of being
   overwritten by an older cloud copy. Reuses GameShell's "Opening…" gate.
   With no local save at all, the cloud's is adopted whatever the cursor says.
+  A remote that is ahead may also be this device's own upload whose answer never
+  arrived (a dropped line, a closed tab). `pushSave` notes every upload before it
+  goes, by the checksum at the end of its gzip data, and the note goes once it or
+  a later one is answered. A remote found on that list is ours: it moves the cursor
+  as its answer would have, and local progress stays.
 - **Reset** — deletes the local save; the cloud keeps the old world until the new
   one's first upload. So that reopening in between doesn't bring the old one back,
   `markReset` (`cloudSaves.ts`) notes the reset with the cursor it happened at, and
   a world with a standing note opens as if it had a local save: fresh, also
   offline, unless another device has saved since. The first upload moves the
-  cursor, which ends the note. Only the new world's counts: one of the old world
-  that was already under way notes the reset again when it lands, and one still
-  waiting is dropped (`play/persistence.ts`). One gap is left: if the tab closes
-  before the answer to such an upload arrives, it looks like another device's
-  save, and that wins.
+  cursor, which ends the reset. Only the new world's counts. The note also numbers
+  the resets, and every upload carries the number it was saved under: one of the
+  old world that was already under way leaves the reset standing, whenever its
+  answer comes and whether it comes at all, and one that hadn't left yet is
+  dropped.
 - **Save** — `lib/game/play/persistence.ts` mirrors each local autosave/quit up to the
   cloud when the world is `cloudId`-linked and the player is signed in
   (fire-and-forget so the fetch survives the unmount).

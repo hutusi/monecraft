@@ -1,4 +1,4 @@
-import { pullCloudSaveIfNewer, resetStands as resetStandsHere } from "@/lib/game/cloudSaves";
+import { pullCloudSaveIfNewer, resetStands as resetStandsHere, type LocalCopy } from "@/lib/game/cloudSaves";
 import { type UnreadableReason, UnreadableSaveError } from "@/lib/game/save";
 import { worldSaves, type WorldSaveStore } from "@/lib/game/saveStore";
 
@@ -32,18 +32,18 @@ export async function reconcileCloudSave(
   { store = worldSaves, pull = pullCloudSaveIfNewer, resetStands = resetStandsHere }: Deps = {}
 ): Promise<BlockedOpen | undefined> {
   let copy: BlockedOpen["copy"] = "local"; // the one being read
-  let hasLocalSave = false;
+  let local: LocalCopy = "none";
   try {
     // Whether a durable local save exists decides an ambiguous cursor: no cursor
-    // + a local save is an upgraded device to protect, not a fresh download. A
-    // world just reset counts as having one: the empty world is what they chose.
-    hasLocalSave = (await store.read(localKey)) !== null || resetStands(localKey);
+    // + a local save is an upgraded device to protect, not a fresh download.
+    if ((await store.read(localKey)) !== null) local = "saved";
+    else if (resetStands(localKey)) local = "reset";
     copy = "cloud";
     // The sync cursor belongs to this local copy, not to the cloud world: the
     // account cache (`cloud:<id>`) and a downloaded local world can both link one
     // cloud world, and each must track its own last-synced revision.
-    const decision = await pull(cloudId, localKey, hasLocalSave);
-    hasLocalSave = true; // past here a failed disk write still leaves the adopted save readable from the store's memory
+    const decision = await pull(cloudId, localKey, local);
+    local = "saved"; // past here a failed disk write still leaves the adopted save readable from the store's memory
     if (decision.kind === "adopt") {
       await store.write(localKey, decision.save);
       decision.commitCursor();
@@ -53,7 +53,7 @@ export async function reconcileCloudSave(
     }
     return undefined;
   } catch (error) {
-    if (hasLocalSave) return undefined; // play the local copy; the next open reconciles
+    if (local !== "none") return undefined; // play the local copy; the next open reconciles
     return { reason: error instanceof UnreadableSaveError ? error.reason : "unavailable", copy };
   }
 }
@@ -63,7 +63,7 @@ export async function reconcileCloudSave(
  * under a backup key first — they may still be recoverable by hand.
  */
 export async function replaceWithCloudCopy(localKey: string, cloudId: string, { store = worldSaves, pull = pullCloudSaveIfNewer }: Deps = {}): Promise<void> {
-  const decision = await pull(cloudId, localKey, false);
+  const decision = await pull(cloudId, localKey, "none");
   if (decision.kind !== "adopt") throw new Error("no cloud copy to load");
   await store.backup(localKey);
   await store.write(localKey, decision.save);

@@ -1,5 +1,5 @@
 import { createCloudPushQueue, type CloudPushQueue } from "@/lib/game/cloudPushQueue";
-import { clearReset, markReset, pushSave } from "@/lib/game/cloudSaves";
+import { currentLife, markReset, pushSave } from "@/lib/game/cloudSaves";
 import type { GameEngine } from "@/lib/game/engine/GameEngine";
 import { worldSaves, type WorldSaveStore } from "@/lib/game/saveStore";
 import type { SaveData } from "@/lib/game/types";
@@ -55,16 +55,16 @@ export function createWorldPersistence(deps: {
   remount: () => void;
   store?: Pick<WorldSaveStore, "read" | "write" | "remove" | "flushWrite">;
   push?: typeof pushSave;
-  /** Where a reset is noted, so that the account's copy doesn't undo it. */
-  resets?: { mark(localKey: string): void; clear(localKey: string): void };
+  /** Where a reset is noted, so that the account's copy doesn't undo it. `mark` returns how to take it back. */
+  resets?: { life(localKey: string): number; mark(localKey: string): () => void };
 }): WorldPersistence {
-  const { worldId, cloudId, serverOwned, say, remount, store = worldSaves, push = pushSave, resets = { mark: markReset, clear: clearReset } } = deps;
+  const { worldId, cloudId, serverOwned, say, remount, store = worldSaves, push = pushSave, resets = { life: currentLife, mark: markReset } } = deps;
   let held = false;
   let handover: Handover | null = null;
   /** Latches once another device wins a write: from then on we'd only be overwriting theirs. */
   let cloudConflict = false;
-  /** This world was reset: whatever is still going up to the account is the old one. */
-  let discarded = false;
+  /** The life of this world the game was started in. What it uploads belongs to that one, even after a reset. */
+  const life = cloudId ? resets.life(worldId) : 0;
   let uploads: CloudPushQueue | null = null;
 
   const mayWrite = () => !serverOwned && !held && !handover;
@@ -96,18 +96,12 @@ export function createWorldPersistence(deps: {
     uploads ??= createCloudPushQueue({
       // The sync cursor belongs to this local copy, not to the cloud world:
       // two local copies of one cloud world sync independently.
-      async push(save) {
-        const result = await push(cloudId, worldId, save);
-        // Too late to call back. The note holds while the cursor stays where it
-        // was, and this has just moved it without making the reset any less wanted.
-        if (result === "saved" && discarded) resets.mark(worldId);
-        return result;
-      },
+      push: (save) => push(cloudId, worldId, save, { life }),
       onConflict: (shouldWarn) => {
         cloudConflict = true;
         if (shouldWarn) say("This world changed on another device — your changes here won't sync. Reopen to catch up.");
       },
-      stopped: () => cloudConflict || discarded
+      stopped: () => cloudConflict
     });
     uploads.enqueue(data, warn);
   };
@@ -128,20 +122,6 @@ export function createWorldPersistence(deps: {
       () => quiet || say("Save failed")
     );
     upload(data, !quiet);
-  };
-
-  /** Deletes a save the account has a copy of, and sees to it that the copy doesn't come back. */
-  const discard = async () => {
-    discarded = true;
-    resets.mark(worldId); // before the delete: the tab may close as soon as that is through
-    try {
-      await store.remove(worldId);
-    } catch (error) {
-      // Still there, so it is the player's world after all, whether or not the game is still open.
-      discarded = false;
-      resets.clear(worldId);
-      throw error;
-    }
   };
 
   return {
@@ -177,7 +157,9 @@ export function createWorldPersistence(deps: {
       if (handover) return;
       say("Resetting...", null);
       handover = { looking: false }; // before the delete, or an autosave during it brings the save back
-      const removed = cloudId ? discard() : store.remove(worldId);
+      const takeBack = cloudId ? resets.mark(worldId) : null; // before the delete: the tab may close as soon as that is through
+      const removed = store.remove(worldId);
+      if (takeBack) removed.catch(takeBack); // the save is still there, whether or not the game is still open by then
       whenSettled(handover, removed, () => ({ remountIn: 500 }), "Reset failed");
     },
     hold() {

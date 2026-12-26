@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import { clearReset, gunzipJson, gzipJson, markReset, pullCloudSaveIfNewer, pushSave, resetStands } from "./cloudSaves";
+import { gunzipJson, gzipJson, markReset, pullCloudSaveIfNewer, pushSave, resetStands } from "./cloudSaves";
 import type { SaveData } from "@/lib/game/types";
 
 const REV_KEY = (scope: string) => `minecraft_cloud_rev_${scope}`; // revision cursor, keyed by local save instance
@@ -77,7 +77,7 @@ describe("pullCloudSaveIfNewer (open-time reconcile)", () => {
   test("first download (no cursor) adopts the remote save and records the revision on commit", async () => {
     const storage = fakeStorage();
     stubCloud(3);
-    const decision = await pullCloudSaveIfNewer("c1", "c1", false, storage);
+    const decision = await pullCloudSaveIfNewer("c1", "c1", "none", storage);
     expect(decision.kind).toBe("adopt");
     if (decision.kind === "adopt") {
       expect(decision.save.version).toBe(18);
@@ -93,26 +93,26 @@ describe("pullCloudSaveIfNewer (open-time reconcile)", () => {
   test("the cursor only moves when the caller commits it (a failed local write leaves it put)", async () => {
     const storage = fakeStorage();
     stubCloud(3);
-    const decision = await pullCloudSaveIfNewer("c1", "c1", false, storage);
+    const decision = await pullCloudSaveIfNewer("c1", "c1", "none", storage);
     expect(decision.kind).toBe("adopt");
     // Caller got the save but never committed — e.g. its IndexedDB write threw.
     expect(storage.getItem(REV_KEY("c1"))).toBeNull();
 
     // So the next open still adopts, rather than writing us off as up to date.
     stubCloud(3);
-    expect((await pullCloudSaveIfNewer("c1", "c1", false, storage)).kind).toBe("adopt");
+    expect((await pullCloudSaveIfNewer("c1", "c1", "none", storage)).kind).toBe("adopt");
   });
 
   test("keeps local when the remote is unchanged since this device's cursor", async () => {
     const storage = fakeStorage({ [REV_KEY("c1")]: "3" });
     stubCloud(3); // the same revision we last synced
-    expect((await pullCloudSaveIfNewer("c1", "c1", true, storage)).kind).toBe("keep-local");
+    expect((await pullCloudSaveIfNewer("c1", "c1", "saved", storage)).kind).toBe("keep-local");
   });
 
   test("adopts when another device advanced the remote past the cursor", async () => {
     const storage = fakeStorage({ [REV_KEY("c1")]: "3" });
     stubCloud(4); // ahead of the cursor
-    expect((await pullCloudSaveIfNewer("c1", "c1", true, storage)).kind).toBe("adopt");
+    expect((await pullCloudSaveIfNewer("c1", "c1", "saved", storage)).kind).toBe("adopt");
   });
 
   // Revisions are ordered, so "different" isn't the question — "ahead" is. A
@@ -122,7 +122,7 @@ describe("pullCloudSaveIfNewer (open-time reconcile)", () => {
   test("keeps local when the remote is behind the cursor", async () => {
     const storage = fakeStorage({ [REV_KEY("c1")]: "9" });
     stubCloud(4);
-    expect((await pullCloudSaveIfNewer("c1", "c1", true, storage)).kind).toBe("keep-local");
+    expect((await pullCloudSaveIfNewer("c1", "c1", "saved", storage)).kind).toBe("keep-local");
     expect(storage.getItem(REV_KEY("c1"))).toBe("9"); // cursor unmoved
   });
 
@@ -131,7 +131,7 @@ describe("pullCloudSaveIfNewer (open-time reconcile)", () => {
   test("cursors are per world — advancing one leaves another's untouched", async () => {
     const storage = fakeStorage({ [REV_KEY("c1")]: "3", [REV_KEY("c2")]: "7" });
     stubCloud(4); // c1 advanced
-    const decision = await pullCloudSaveIfNewer("c1", "c1", true, storage);
+    const decision = await pullCloudSaveIfNewer("c1", "c1", "saved", storage);
     if (decision.kind === "adopt") decision.commitCursor();
     expect(storage.getItem(REV_KEY("c1"))).toBe("4"); // c1 moved
     expect(storage.getItem(REV_KEY("c2"))).toBe("7"); // c2 untouched
@@ -146,11 +146,11 @@ describe("pullCloudSaveIfNewer (open-time reconcile)", () => {
     const storage = fakeStorage({ [REV_KEY("cloud:w")]: "5", [REV_KEY("local1")]: "2" });
     // The account cache is current (its cursor 5 == remote 5) → keep local.
     stubCloud(5);
-    expect((await pullCloudSaveIfNewer("w", "cloud:w", true, storage)).kind).toBe("keep-local");
+    expect((await pullCloudSaveIfNewer("w", "cloud:w", "saved", storage)).kind).toBe("keep-local");
     // The downloaded copy is behind (its own cursor 2 < remote 5) → it adopts,
     // and advancing it leaves the account cache's cursor untouched.
     stubCloud(5);
-    const behind = await pullCloudSaveIfNewer("w", "local1", true, storage);
+    const behind = await pullCloudSaveIfNewer("w", "local1", "saved", storage);
     expect(behind.kind).toBe("adopt");
     if (behind.kind === "adopt") behind.commitCursor();
     expect(storage.getItem(REV_KEY("local1"))).toBe("5"); // advanced independently
@@ -167,15 +167,15 @@ describe("pullCloudSaveIfNewer (open-time reconcile)", () => {
       sentBase.push(init.headers["x-base-revision"]);
       return { status: 409, ok: false } as unknown as Response; // server: stale base
     }) as unknown as typeof fetch;
-    const result = await pushSave("w", "local1", save, storage);
+    const result = await pushSave("w", "local1", save, { storage });
     expect(sentBase).toEqual(["2"]); // local1's own base — not cloud:w's 5, nor "" from an absent `rev_w`
     expect(result).toBe("conflict");
   });
 
   test("a world that was never saved starts fresh, with or without a local copy", async () => {
     stubStatus(404, '{"error":"no-save"}');
-    expect((await pullCloudSaveIfNewer("c1", "c1", false, fakeStorage())).kind).toBe("keep-local");
-    expect((await pullCloudSaveIfNewer("c1", "c1", true, fakeStorage())).kind).toBe("keep-local");
+    expect((await pullCloudSaveIfNewer("c1", "c1", "none", fakeStorage())).kind).toBe("keep-local");
+    expect((await pullCloudSaveIfNewer("c1", "c1", "saved", fakeStorage())).kind).toBe("keep-local");
   });
 
   // "Couldn't get it" is not "there isn't one": with no local copy to play, the
@@ -196,8 +196,8 @@ describe("pullCloudSaveIfNewer (open-time reconcile)", () => {
       test(`${name}: rejects without a local copy, keeps local with one, and never moves the cursor`, async () => {
         const storage = fakeStorage();
         stub();
-        await expect(pullCloudSaveIfNewer("c1", "c1", false, storage)).rejects.toMatchObject({ name: "UnreadableSaveError", reason });
-        expect((await pullCloudSaveIfNewer("c1", "c1", true, storage)).kind).toBe("keep-local");
+        await expect(pullCloudSaveIfNewer("c1", "c1", "none", storage)).rejects.toMatchObject({ name: "UnreadableSaveError", reason });
+        expect((await pullCloudSaveIfNewer("c1", "c1", "saved", storage)).kind).toBe("keep-local");
         expect(storage.getItem(REV_KEY("c1"))).toBeNull(); // the next open has to retry
       });
     }
@@ -209,7 +209,7 @@ describe("pullCloudSaveIfNewer (open-time reconcile)", () => {
   test("with no local save, a cloud save is adopted even if the cursor says we already had it", async () => {
     const storage = fakeStorage({ [REV_KEY("c1")]: "3" });
     stubCloud(3);
-    expect((await pullCloudSaveIfNewer("c1", "c1", false, storage)).kind).toBe("adopt");
+    expect((await pullCloudSaveIfNewer("c1", "c1", "none", storage)).kind).toBe("adopt");
   });
 
   // The upgrade transition: a device that synced under the OLD timestamp scheme
@@ -217,7 +217,7 @@ describe("pullCloudSaveIfNewer (open-time reconcile)", () => {
   // The revision alone can't say whether local descends from the current cloud —
   // the legacy T vs the server's mtime U decides, and where it can't, the player does.
   describe("a world reset on this device", () => {
-    const reopen = (storage: Storage) => pullCloudSaveIfNewer("w1", "w1", resetStands("w1", storage), storage);
+    const reopen = (storage: Storage) => pullCloudSaveIfNewer("w1", "w1", resetStands("w1", storage) ? "reset" : "none", storage);
 
     test("stays reset, although the account still has the old world", async () => {
       const storage = fakeStorage({ [REV_KEY("w1")]: "5" });
@@ -239,7 +239,7 @@ describe("pullCloudSaveIfNewer (open-time reconcile)", () => {
       markReset("w1", storage);
       expect(resetStands("w1", storage)).toBe(true);
       globalThis.fetch = (async () => Response.json({ saveRevision: 6 })) as unknown as typeof fetch;
-      expect(await pushSave("w1", "w1", save, storage)).toBe("saved");
+      expect(await pushSave("w1", "w1", save, { storage })).toBe("saved");
       expect(resetStands("w1", storage)).toBe(false);
       stubCloud(6);
       expect((await reopen(storage)).kind).toBe("adopt");
@@ -247,11 +247,24 @@ describe("pullCloudSaveIfNewer (open-time reconcile)", () => {
 
     test("is remembered per local copy, and can be taken back", () => {
       const storage = fakeStorage();
-      markReset("w1", storage); // never synced: no cursor yet
+      const takeBack = markReset("w1", storage); // never synced: no cursor yet
       expect([resetStands("w1", storage), resetStands("cloud:w1", storage)]).toEqual([true, false]);
-      clearReset("w1", storage);
+      takeBack();
       expect(resetStands("w1", storage)).toBe(false);
     });
+  });
+
+  // The list of what was sent is a help for later, not a condition for sending.
+  test("a full storage doesn't stop uploads", async () => {
+    const storage = fakeStorage({ [REV_KEY("w1")]: "5" });
+    const setItem = storage.setItem;
+    storage.setItem = (key, value) => {
+      if (storage.getItem(key) === null) throw new DOMException("full", "QuotaExceededError");
+      setItem(key, value);
+    };
+    globalThis.fetch = (async () => Response.json({ saveRevision: 6 })) as unknown as typeof fetch;
+    expect(await pushSave("w1", "w1", save, { storage })).toBe("saved");
+    expect(storage.getItem(REV_KEY("w1"))).toBe("6");
   });
 
   describe("upgraded device: local save + legacy timestamp, no revision cursor", () => {
@@ -261,7 +274,7 @@ describe("pullCloudSaveIfNewer (open-time reconcile)", () => {
     test("cloud UNCHANGED since our last sync (U ≤ T) → keeps local and seeds the revision cursor", async () => {
       const storage = fakeStorage(legacy);
       stubCloud(5, T); // U == T: the cloud is exactly what we last synced
-      const decision = await pullCloudSaveIfNewer("c1", "c1", true, storage);
+      const decision = await pullCloudSaveIfNewer("c1", "c1", "saved", storage);
       expect(decision.kind).toBe("keep-local"); // local (a descendant of the cloud) survives
       expect(storage.getItem(REV_KEY("c1"))).toBe("5"); // seeded — the next push has a real base, not a 409-loop
     });
@@ -273,7 +286,7 @@ describe("pullCloudSaveIfNewer (open-time reconcile)", () => {
     test("cloud may have DIVERGED (U > T) → conflict; the resolvers seed the cursor either way", async () => {
       const storage = fakeStorage(legacy);
       stubCloud(6, "2026-02-01T00:00:00.000Z"); // U > T
-      const decision = await pullCloudSaveIfNewer("c1", "c1", true, storage);
+      const decision = await pullCloudSaveIfNewer("c1", "c1", "saved", storage);
       expect(decision.kind).toBe("conflict");
       if (decision.kind === "conflict") {
         expect(decision.cloudSave.version).toBe(18); // the cloud copy is offered as the choice
@@ -286,7 +299,7 @@ describe("pullCloudSaveIfNewer (open-time reconcile)", () => {
     test("no legacy timestamp → conflict rather than risk clobbering either side", async () => {
       const storage = fakeStorage(); // no legacy, no revision cursor
       stubCloud(5, "2026-02-01T00:00:00.000Z");
-      expect((await pullCloudSaveIfNewer("c1", "c1", true, storage)).kind).toBe("conflict");
+      expect((await pullCloudSaveIfNewer("c1", "c1", "saved", storage)).kind).toBe("conflict");
     });
 
     // A device with no cursor AND no local save is genuinely fresh (or a
@@ -294,7 +307,7 @@ describe("pullCloudSaveIfNewer (open-time reconcile)", () => {
     test("still adopts when there is no local save (a genuine fresh device)", async () => {
       const storage = fakeStorage();
       stubCloud(5, T);
-      expect((await pullCloudSaveIfNewer("c1", "c1", false, storage)).kind).toBe("adopt");
+      expect((await pullCloudSaveIfNewer("c1", "c1", "none", storage)).kind).toBe("adopt");
     });
   });
 
@@ -306,7 +319,7 @@ describe("pullCloudSaveIfNewer (open-time reconcile)", () => {
   test("sanitizes a recoverable remote blob rather than handing the engine a null player", async () => {
     const storage = fakeStorage();
     stubBody({ version: 18, seed: 1, changes: [1], players: [null] }, 4, null);
-    const decision = await pullCloudSaveIfNewer("c1", "c1", false, storage);
+    const decision = await pullCloudSaveIfNewer("c1", "c1", "none", storage);
     expect(decision.kind).toBe("adopt");
     if (decision.kind === "adopt") {
       expect(decision.save.players).toEqual([]);

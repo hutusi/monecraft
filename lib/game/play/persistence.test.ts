@@ -1,6 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { reconcileCloudSave } from "@/lib/game/cloudReconcile";
-import { resetStands, type PushResult } from "@/lib/game/cloudSaves";
+import type { PushResult } from "@/lib/game/cloudSaves";
 import type { SaveData } from "@/lib/game/types";
 import { createWorldPersistence } from "./persistence";
 
@@ -42,7 +41,13 @@ function harness(opts: { cloudId?: string; serverOwned?: boolean; pushes?: PushR
         disk.save = data;
       }
     },
-    resets: { mark: (id) => log.push(`mark ${id} reset`), clear: (id) => log.push(`unmark ${id}`) },
+    resets: {
+      life: () => 0,
+      mark(id) {
+        log.push(`mark ${id} reset`);
+        return () => log.push(`unmark ${id}`);
+      }
+    },
     push: async (cloudId, localId, data) => {
       log.push(`push ${cloudId} from ${localId} ${data.seed}`);
       return opts.pushes?.shift() ?? "saved";
@@ -322,123 +327,5 @@ describe("closing the game", () => {
     h.persistence.close(h.engine);
     await settle();
     expect(h.writes()).toEqual([]);
-  });
-});
-
-/** The reset, the note it leaves and the next open as they really are, against an account that answers when told to. */
-describe("resetting while an upload is under way", () => {
-  const CURSOR = "minecraft_cloud_rev_w1";
-
-  function account() {
-    localStorage.clear();
-    localStorage.setItem(CURSOR, "4");
-    const remote = { revision: 4, save: save(0) };
-    const disk = { save: save(0) as SaveData | null };
-    const answers: Array<() => void> = [];
-    const sent: number[] = [];
-    let failing = false;
-    const play = (seed: number) => {
-      const persistence = createWorldPersistence({
-        worldId: "w1",
-        cloudId: "c1",
-        serverOwned: false,
-        say: () => {},
-        remount: () => {},
-        store: {
-          read: async () => disk.save,
-          write: async (_id, data) => void (disk.save = data),
-          flushWrite: (_id, data) => void (disk.save = data),
-          remove: async () => {
-            if (failing) throw new Error("disk trouble");
-            disk.save = null;
-          }
-        },
-        push: async (_cloudId, localId, data) => {
-          sent.push(data.seed);
-          await new Promise<void>((resolve) => answers.push(resolve));
-          remote.save = data;
-          localStorage.setItem(`minecraft_cloud_rev_${localId}`, String((remote.revision += 1)));
-          return "saved";
-        }
-      });
-      const engine = { serialize: () => save(seed), serializeForTravel: () => save(seed) };
-      return { save: () => persistence.saveQuietly(engine), reset: () => persistence.reset(), quit: () => persistence.close(engine) };
-    };
-    return {
-      play,
-      disk,
-      sent,
-      setFailing: (value: boolean) => (failing = value),
-      /** The account takes the uploads that are waiting for it, and any they were holding up. */
-      async answer() {
-        while (answers.length > 0) {
-          answers.shift()!();
-          await settle();
-        }
-      },
-      /** Which world the next open finds: a save's seed, or null for a fresh one. */
-      async reopen() {
-        await reconcileCloudSave("w1", "c1", async () => false, {
-          store: { read: async () => disk.save, write: async (_id, data) => void (disk.save = data), backup: async () => {} },
-          pull: async (_cloudId, localId, hasLocalSave) => {
-            const ahead = remote.revision > Number(localStorage.getItem(`minecraft_cloud_rev_${localId}`));
-            return hasLocalSave && !ahead ? { kind: "keep-local" } : { kind: "adopt", save: remote.save, commitCursor: () => {} };
-          }
-        });
-        return disk.save?.seed ?? null;
-      }
-    };
-  }
-
-  test("the old world landing in the account afterwards doesn't bring it back", async () => {
-    const { play, answer, reopen } = account();
-    const game = play(1);
-    game.save();
-    game.reset();
-    game.quit();
-    await answer();
-    expect(localStorage.getItem(CURSOR)).toBe("5");
-    expect(await reopen()).toBeNull();
-  });
-
-  test("an upload still waiting its turn isn't sent at all", async () => {
-    const { play, sent, answer, reopen } = account();
-    const game = play(1);
-    game.save();
-    game.save();
-    game.reset();
-    game.quit();
-    await answer();
-    expect(sent).toEqual([1]);
-    expect(await reopen()).toBeNull();
-  });
-
-  test("the reset is over once the new world is up there", async () => {
-    const { play, disk, answer, reopen } = account();
-    const old = play(1);
-    old.save();
-    old.reset();
-    old.quit();
-    const fresh = play(7);
-    await answer();
-    fresh.save();
-    await answer();
-    expect(resetStands("w1")).toBe(false);
-    disk.save = null; // lost, this time
-    expect(await reopen()).toBe(7);
-  });
-
-  test("a reset that failed leaves no note, whenever the upload lands", async () => {
-    const { play, answer, setFailing } = account();
-    const game = play(1);
-    game.save();
-    setFailing(true);
-    game.reset();
-    await settle();
-    await answer();
-    expect(resetStands("w1")).toBe(false);
-    game.save(); // still playing the old world, which goes up as before
-    await answer();
-    expect(localStorage.getItem(CURSOR)).toBe("6");
   });
 });

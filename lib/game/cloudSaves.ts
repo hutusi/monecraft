@@ -61,34 +61,96 @@ function writeRevision(scope: string, revision: number, storage: Storage = local
  * A reset deletes the local save and leaves the cloud's until the new world's
  * first upload replaces it. In between, a reset world looks like one whose save
  * went missing, and that gets the cloud copy back. So the reset is noted, with
- * the cursor as it was, and counts only while the cursor stays there: the first
- * upload ends it, and a save lost after that is fetched as it should be. An upload
- * of the old world that was already under way moves the cursor too, so whoever
- * sent it notes the reset again (lib/game/play/persistence.ts).
+ * the cursor as it was, and stands while the cursor stays there: the new world's
+ * first upload ends it, and a save lost after that is fetched as it should be.
+ *
+ * The note also counts the resets, which tells the copy's lives apart: an upload
+ * belongs to the life it was saved in, however late it goes out or is answered.
  */
 const RESET_KEY_PREFIX = "minecraft_cloud_reset_";
-const resetStamp = (scope: string, storage: Storage) => String(readRevision(scope, storage) ?? "never synced");
 
-export function markReset(localScope: string, storage: Storage = localStorage): void {
-  try {
-    storage.setItem(RESET_KEY_PREFIX + localScope, resetStamp(localScope, storage));
-  } catch {
-    // Storage full or blocked: the reset still goes ahead, just without this note.
-  }
+function readReset(scope: string, storage: Storage): { count: number; at: string | undefined } {
+  const [count, at] = (storage.getItem(RESET_KEY_PREFIX + scope) ?? "").split("@");
+  return { count: Number.parseInt(count, 10) || 0, at };
 }
 
-/** The save is still there after all. */
-export function clearReset(localScope: string, storage: Storage = localStorage): void {
-  try {
-    storage.removeItem(RESET_KEY_PREFIX + localScope);
-  } catch {
-    // It couldn't be written either.
-  }
+const cursorNow = (scope: string, storage: Storage) => String(readRevision(scope, storage) ?? "never synced");
+
+function writeReset(scope: string, count: number, storage: Storage): void {
+  storage.setItem(RESET_KEY_PREFIX + scope, `${count}@${cursorNow(scope, storage)}`);
 }
 
-/** Whether this local copy was reset and nothing has been synced since. */
+/** Which life this local copy is in: every reset starts the next one. */
+export function currentLife(localScope: string, storage: Storage = localStorage): number {
+  return readReset(localScope, storage).count;
+}
+
+/** Notes a reset. Returns how to take it back, for when the save turns out to be there still. */
+export function markReset(localScope: string, storage: Storage = localStorage): () => void {
+  const key = RESET_KEY_PREFIX + localScope;
+  const before = storage.getItem(key);
+  try {
+    writeReset(localScope, currentLife(localScope, storage) + 1, storage);
+  } catch {
+    return () => {}; // Storage full or blocked: the reset still goes ahead, just without this note.
+  }
+  return () => (before === null ? storage.removeItem(key) : storage.setItem(key, before));
+}
+
+/** Whether this local copy was reset and nothing of the new world has been synced since. */
 export function resetStands(localScope: string, storage: Storage = localStorage): boolean {
-  return storage.getItem(RESET_KEY_PREFIX + localScope) === resetStamp(localScope, storage);
+  return readReset(localScope, storage).at === cursorNow(localScope, storage);
+}
+
+/**
+ * The uploads this copy has sent and not heard back about. The account may have
+ * stored one all the same: the answer is slow, the line broke, the tab was
+ * closed. Its save then looks like another device's, ahead of our cursor, and
+ * would be adopted over whatever was played since. The account hands back the
+ * very bytes it was sent, so an upload can be recognized there by its content.
+ */
+const SENT_KEY_PREFIX = "minecraft_cloud_sent_";
+/** Only failing uploads pile up, one per autosave: this is eight hours of them, in about 40 KB. */
+const MAX_SENT = 2000;
+
+type SentUpload = { id: string; life: number };
+
+/** Gzip data ends in a checksum of its contents and their length. */
+const uploadId = (gzipped: Uint8Array) => Array.from(gzipped.subarray(-8), (byte) => byte.toString(16).padStart(2, "0")).join("");
+
+function readSent(scope: string, storage: Storage): SentUpload[] {
+  const entries = (storage.getItem(SENT_KEY_PREFIX + scope) ?? "").split(" ").filter(Boolean);
+  return entries.map((entry) => {
+    const [id, life] = entry.split("@");
+    return { id, life: Number.parseInt(life, 10) || 0 };
+  });
+}
+
+function writeSent(scope: string, sent: SentUpload[], storage: Storage): void {
+  const key = SENT_KEY_PREFIX + scope;
+  try {
+    if (sent.length === 0) storage.removeItem(key);
+    else storage.setItem(key, sent.map(({ id, life }) => `${id}@${life}`).join(" "));
+  } catch {
+    // Storage full: better an upload we might not recognize than none.
+  }
+}
+
+/**
+ * One of this copy's own uploads is in the account at `revision`: its answer
+ * says so, or it was found there. Whichever comes first settles it.
+ */
+function landed(scope: string, upload: SentUpload, revision: number, storage: Storage): void {
+  const cursor = readRevision(scope, storage);
+  if (cursor !== undefined && revision <= cursor) return; // late news: something newer has been synced
+  const { count } = readReset(scope, storage);
+  const oldWorld = upload.life !== count && resetStands(scope, storage);
+  writeRevision(scope, revision, storage);
+  if (oldWorld) writeReset(scope, count, storage); // it moved the cursor, but the reset is as wanted as before
+  // The account takes an upload only on top of the save it was based on, so
+  // nothing sent before this one can still get in.
+  const sent = readSent(scope, storage);
+  writeSent(scope, sent.slice(sent.findIndex(({ id }) => id === upload.id) + 1), storage);
 }
 
 /** This world's legacy timestamp cursor (the `updatedAt` last synced under the old scheme), or undefined. */
@@ -113,20 +175,46 @@ export async function gunzipJson<T>(bytes: Uint8Array): Promise<T> {
   return (await new Response(stream).json()) as T;
 }
 
-export type PushResult = "saved" | "conflict" | "error";
+/** "discarded": the world was reset before this save of the old one had its turn, so it wasn't sent. */
+export type PushResult = "saved" | "conflict" | "error" | "discarded";
+
+/** The last upload of each local copy, whichever game sent it. */
+const lanes = new Map<string, Promise<PushResult>>();
 
 /**
  * Uploads a save; "conflict" means another device wrote first — pull before
  * retrying. `localScope` is this local copy's IndexedDB key: it scopes the sync
  * cursor so two local copies of one cloud world don't share (and clobber) a base.
+ * `life` is the one the save was made in, if that may have ended by now.
+ *
+ * One at a time per local copy, across games: leaving a world and coming back
+ * starts a new game while the old one's last upload may still be on its way. Sent
+ * side by side they carry the same base revision, and one would be refused as if
+ * another device had written.
  */
-export async function pushSave(cloudWorldId: string, localScope: string, save: SaveData, storage: Storage = localStorage): Promise<PushResult> {
+export function pushSave(
+  cloudWorldId: string,
+  localScope: string,
+  save: SaveData,
+  { storage = localStorage, life = currentLife(localScope, storage) }: { storage?: Storage; life?: number } = {}
+): Promise<PushResult> {
+  const before = lanes.get(localScope) ?? Promise.resolve();
+  const turn = before.then(() => upload(cloudWorldId, localScope, save, life, storage));
+  lanes.set(localScope, turn);
+  return turn;
+}
+
+/** Never rejects, so an upload that failed can't hold up the next. */
+async function upload(cloudWorldId: string, localScope: string, save: SaveData, life: number, storage: Storage): Promise<PushResult> {
   try {
+    if (life !== currentLife(localScope, storage)) return "discarded";
     const body = await gzipJson(save);
+    const sent = { id: uploadId(body), life };
     // No cursor = this local copy has never seen the world's blob, i.e. a first
     // upload. The server accepts that only against a never-saved world, so it
     // can't clobber.
     const base = readRevision(localScope, storage);
+    writeSent(localScope, [...readSent(localScope, storage), sent].slice(-MAX_SENT), storage); // before it goes: there may be no after
     const response = await fetch(`/api/worlds/${cloudWorldId}/save`, {
       method: "PUT",
       headers: {
@@ -139,7 +227,7 @@ export async function pushSave(cloudWorldId: string, localScope: string, save: S
     if (response.status === 409) return "conflict";
     if (!response.ok) return "error";
     const { saveRevision } = (await response.json()) as { saveRevision: number };
-    writeRevision(localScope, saveRevision, storage);
+    landed(localScope, sent, saveRevision, storage);
     return "saved";
   } catch {
     return "error";
@@ -147,7 +235,7 @@ export async function pushSave(cloudWorldId: string, localScope: string, save: S
 }
 
 type CloudSave =
-  | { kind: "save"; save: SaveData; saveRevision: number | null; updatedAt: string | null }
+  | { kind: "save"; id: string; save: SaveData; saveRevision: number | null; updatedAt: string | null }
   /** The server answered: this world has never been saved. */
   | { kind: "none" }
   /** There is a save (or might be — the server never answered) and we don't have it. */
@@ -183,7 +271,13 @@ async function fetchCloudSave(cloudWorldId: string): Promise<CloudSave> {
   const result = readSaveValue(value);
   if (!result.ok) return { kind: "unreadable", reason: result.reason };
   const header = Number.parseInt(response.headers.get("x-save-revision") ?? "", 10);
-  return { kind: "save", save: result.save, saveRevision: Number.isInteger(header) ? header : null, updatedAt: response.headers.get("x-updated-at") };
+  return {
+    kind: "save",
+    id: uploadId(bytes),
+    save: result.save,
+    saveRevision: Number.isInteger(header) ? header : null,
+    updatedAt: response.headers.get("x-updated-at")
+  };
 }
 
 /**
@@ -206,6 +300,9 @@ export type PullDecision =
   | { kind: "keep-local" }
   | { kind: "conflict"; cloudSave: SaveData; commitCursor: () => void };
 
+/** What this device has of a world: its save, nothing because the player just reset it, or nothing at all. */
+export type LocalCopy = "saved" | "reset" | "none";
+
 /**
  * Open-time reconcile: adopt the remote save ONLY when it advanced past what this
  * device last synced (its cursor). So re-opening a world you played offline keeps
@@ -217,7 +314,10 @@ export type PullDecision =
  * the cursor rather than merely different — a remote behind our cursor (a
  * restored backup, a stale replica) leaves local progress alone.
  *
- * `hasLocalSave` disambiguates the one case a missing revision cursor can't: a
+ * Ahead isn't always another device's doing: it may be an upload of our own whose
+ * answer never arrived. That one is recognized and treated as if it had.
+ *
+ * `local` disambiguates the one case a missing revision cursor can't: a
  * genuinely fresh device (no local, no cursor → first download, adopt) from an
  * upgraded device that synced under the OLD timestamp cursor scheme (local
  * exists, no revision cursor yet). For that upgrade, the revision alone can't
@@ -233,23 +333,19 @@ export type PullDecision =
  *     apart, so rather than auto-pick (and risk clobbering either side), return
  *     `conflict` and let the player choose.
  *
- * With no local save there is nothing to protect, so any cloud save is adopted
+ * With no local save there is nothing to protect ("reset" is not that case: the
+ * empty world is what the player chose), so any cloud save is adopted
  * whatever the cursor says — a cursor can outlive its blob (IndexedDB dropped by
  * the browser, localStorage kept), and trusting it there booted an empty world
  * whose next push, carrying a valid base, replaced the cloud save. For the same
  * reason a cloud save that can't be fetched or read REJECTS with
  * UnreadableSaveError when there is no local copy to play instead.
  */
-export async function pullCloudSaveIfNewer(
-  cloudWorldId: string,
-  localScope: string,
-  hasLocalSave: boolean,
-  storage: Storage = localStorage
-): Promise<PullDecision> {
+export async function pullCloudSaveIfNewer(cloudWorldId: string, localScope: string, local: LocalCopy, storage: Storage = localStorage): Promise<PullDecision> {
   const result = await fetchCloudSave(cloudWorldId);
   if (result.kind === "none") return { kind: "keep-local" };
   if (result.kind === "unreadable") {
-    if (hasLocalSave) return { kind: "keep-local" };
+    if (local !== "none") return { kind: "keep-local" };
     throw new UnreadableSaveError(result.reason);
   }
   const cursor = readRevision(localScope, storage);
@@ -257,7 +353,15 @@ export async function pullCloudSaveIfNewer(
   const seedCursor = () => {
     if (revision !== null) writeRevision(localScope, revision, storage);
   };
-  if (!hasLocalSave) return { kind: "adopt", save: result.save, commitCursor: seedCursor };
+  const adopt: PullDecision = { kind: "adopt", save: result.save, commitCursor: seedCursor };
+  if (local === "none") return adopt;
+  const ours = readSent(localScope, storage).find(({ id }) => id === result.id);
+  if (ours && revision !== null) {
+    landed(localScope, ours, revision, storage);
+    // If it was the new world's, that ends a reset, and what is missing here is
+    // that world's save.
+    return local === "saved" || resetStands(localScope, storage) ? { kind: "keep-local" } : adopt;
+  }
   if (cursor === undefined) {
     // Ambiguous upgrade — decide with the legacy timestamp cursor vs server mtime.
     // The legacy stamp map predates per-instance cursors and is keyed by cloud id.
@@ -272,5 +376,5 @@ export async function pullCloudSaveIfNewer(
   }
   if (revision === null) return { kind: "adopt", save: result.save, commitCursor: () => {} }; // no revision to reason about
   if (revision <= cursor) return { kind: "keep-local" }; // not ahead of our last sync
-  return { kind: "adopt", save: result.save, commitCursor: seedCursor };
+  return adopt;
 }
