@@ -29,12 +29,17 @@ function harness(opts: { cloudId?: string; serverOwned?: boolean; pushes?: PushR
       write: async (id, data) => {
         log.push(`write ${id} ${data.seed}`);
         await outcome();
+        disk.save = data;
       },
       remove: async (id) => {
         log.push(`remove ${id}`);
         await outcome();
+        disk.save = null;
       },
-      flushWrite: (id, data) => log.push(`flush ${id} ${data.seed}`)
+      flushWrite: (id, data) => {
+        log.push(`flush ${id} ${data.seed}`);
+        disk.save = data;
+      }
     },
     push: async (cloudId, localId, data) => {
       log.push(`push ${cloudId} from ${localId} ${data.seed}`);
@@ -64,6 +69,8 @@ function harness(opts: { cloudId?: string; serverOwned?: boolean; pushes?: PushR
     writes: () => log.filter((line) => /^(write|flush|push)/.test(line))
   };
 }
+
+type Harness = ReturnType<typeof harness>;
 
 const HOME = ["nether", { x: 1, y: 2, z: 3 }] as const;
 
@@ -199,6 +206,43 @@ describe("while a remount is on its way", () => {
   });
 });
 
+// The pause menu stays up, and clickable, until the remount.
+describe("a second request before the remount", () => {
+  test("Load can't undo a Reset", async () => {
+    const h = harness();
+    h.persistence.reset();
+    await settle();
+    h.persistence.load(); // would find no save, and let the autosave write again
+    await settle();
+    h.tryEveryWrite();
+    h.persistence.close(h.engine);
+    await settle();
+    expect(h.disk.save).toBeNull();
+    expect(h.log).toEqual(["say Resetting...", "remove w1"]);
+  });
+
+  test("one remount comes of it, however often Load is clicked", async () => {
+    const h = harness();
+    h.persistence.load();
+    h.persistence.load();
+    await settle();
+    h.persistence.load();
+    await Bun.sleep(300);
+    expect(h.log).toEqual(["say Loaded", "remount"]);
+  });
+
+  test("after one that failed, the next goes through", async () => {
+    const h = harness();
+    h.setFailing(true);
+    h.persistence.reset();
+    await settle();
+    h.setFailing(false);
+    h.persistence.load();
+    await settle();
+    expect(h.log.at(-1)).toBe("say Loaded");
+  });
+});
+
 describe("closing the game", () => {
   test("saves one last time, quietly, and to the account too", async () => {
     const { log, persistence, engine } = harness({ cloudId: "c1" });
@@ -216,12 +260,50 @@ describe("closing the game", () => {
     expect(writes()).toEqual(["write w1 1"]);
   });
 
-  test("calls off a remount that hasn't happened yet", async () => {
+  // The shell would remount whichever world is open by then.
+  test("calls off every remount that hasn't happened yet", async () => {
+    const start = [
+      (h: Harness) => h.persistence.travel(h.engine, ...HOME),
+      (h: Harness) => h.persistence.load(),
+      (h: Harness) => h.persistence.reset(),
+      (h: Harness) => (h.persistence.load(), h.persistence.load())
+    ];
+    const games = start.flatMap((begin) => [true, false].map((settled) => ({ h: harness(), begin, settled })));
+    for (const { h, begin } of games) begin(h);
+    for (const { h, settled } of games) if (!settled) h.persistence.close(h.engine); // the disk hasn't answered yet
+    await settle();
+    for (const { h, settled } of games) if (settled) h.persistence.close(h.engine);
+    await Bun.sleep(560);
+    expect(games.map(({ h }) => h.log.includes("remount"))).toEqual(games.map(() => false));
+  });
+
+  test("while Load is still looking for a save, keeps the session it might not replace", async () => {
+    for (const trouble of ["no save", "unreadable"]) {
+      const h = harness();
+      if (trouble === "no save") h.disk.save = null;
+      else h.setFailing(true);
+      h.persistence.load();
+      h.persistence.close(h.engine);
+      await settle();
+      expect(h.log).toEqual(["write w1 1"]); // and not a word about the load to whatever is on screen now
+    }
+  });
+
+  test("once Load has found its save, leaves that save in place", async () => {
     const h = harness();
-    h.persistence.travel(h.engine, ...HOME);
+    h.persistence.load();
     await settle();
     h.persistence.close(h.engine);
-    await Bun.sleep(80);
-    expect(h.log).not.toContain("remount");
+    await settle();
+    expect(h.disk.save).toEqual(save(0));
+  });
+
+  test("a world being deleted stays deleted, even with a Load under way", async () => {
+    const h = harness();
+    h.persistence.load();
+    h.persistence.hold();
+    h.persistence.close(h.engine);
+    await settle();
+    expect(h.writes()).toEqual([]);
   });
 });

@@ -12,8 +12,9 @@ import type { Toaster } from "./toaster";
  * Travel, Load and Reset each settle what is on disk and then remount the game
  * to boot from it. Until that remount, any other write would put the live state
  * back over it, and there are plenty that could: the autosave timer, a tab
- * switch, the teardown itself. So those three take a **hold** first, and no
- * write gets past one.
+ * switch, the teardown itself. So each of the three is a **handover**: no write
+ * gets past one, and there is one at a time, or a second would end the first
+ * one's protection with its own.
  */
 export type WorldPersistence = {
   /** The autosave and the Save button: writes the live state and says so. */
@@ -30,11 +31,18 @@ export type WorldPersistence = {
   reset(): void;
   /** From here on what is on disk stands, whether that is the last good save or none at all. */
   hold(): void;
-  /** The game is being torn down: one last quiet save unless there is a hold, which ends here. */
+  /** The game is being torn down: one last quiet save, unless what is on disk is to stand. Ends a handover and a hold. */
   close(engine: SaveSource): void;
 };
 
 type SaveSource = Pick<GameEngine, "serialize" | "serializeForTravel">;
+
+/** A travel, load or reset, from the request until the game closes for the remount. */
+type Handover = {
+  /** Still finding out whether there is anything to hand over to. */
+  looking: boolean;
+  remount?: ReturnType<typeof setTimeout>;
+};
 
 export function createWorldPersistence(deps: {
   worldId: string;
@@ -50,15 +58,32 @@ export function createWorldPersistence(deps: {
 }): WorldPersistence {
   const { worldId, cloudId, serverOwned, say, remount, store = worldSaves, push = pushSave } = deps;
   let held = false;
-  let remounting: ReturnType<typeof setTimeout> | undefined;
+  let handover: Handover | null = null;
   /** Latches once another device wins a write: from then on we'd only be overwriting theirs. */
   let cloudConflict = false;
   let uploads: CloudPushQueue | null = null;
 
-  const mayWrite = () => !serverOwned && !held;
-  /** Leaves a moment for the toast that says why. */
-  const remountIn = (ms: number) => {
-    remounting = setTimeout(remount, ms);
+  const mayWrite = () => !serverOwned && !held && !handover;
+  /**
+   * Waits for the disk, then either remounts or lets the player carry on. A game
+   * closed in the meantime does neither: the shell would remount whichever world
+   * is open by then.
+   */
+  const whenSettled = <T>(mine: Handover, work: Promise<T>, settle: (result: T) => { remountIn: number } | { stay: string; ms?: number }, failed: string) => {
+    const carryOn = (why: string, ms?: number) => {
+      handover = null;
+      say(why, ms);
+    };
+    void work.then(
+      (result) => {
+        if (handover !== mine) return;
+        const next = settle(result);
+        if ("stay" in next) return carryOn(next.stay, next.ms);
+        mine.looking = false;
+        mine.remount = setTimeout(remount, next.remountIn); // a moment for the toast that says why
+      },
+      () => handover === mine && carryOn(failed)
+    );
   };
 
   /** `warn`: tell the player if another device has taken over. The next open pulls that device's save. */
@@ -105,49 +130,41 @@ export function createWorldPersistence(deps: {
       upload(data, true);
     },
     travel(engine, target, anchor) {
-      if (serverOwned) return;
-      held = true; // before the write, or a flush in between puts the pre-travel state back
+      if (serverOwned || handover) return;
+      handover = { looking: false }; // before the write, or a flush in between puts the pre-travel state back
       // No upload: the next autosave pushes both dimensions' sections together.
-      void store.write(worldId, engine.serializeForTravel(target, anchor)).then(
-        () => remountIn(60),
-        () => {
-          held = false; // stay put rather than strand the player
-          say("Travel failed — save error");
-        }
-      );
+      whenSettled(handover, store.write(worldId, engine.serializeForTravel(target, anchor)), () => ({ remountIn: 60 }), "Travel failed — save error");
     },
     load() {
-      held = true; // before the read, or an autosave during it is what gets loaded
-      const stay = (why: string) => {
-        held = false; // keep playing: the session in memory is intact
-        say(why, 1400);
-      };
-      void store.read(worldId).then(
+      if (handover) return;
+      handover = { looking: true }; // before the read, or an autosave during it is what gets loaded
+      whenSettled(
+        handover,
+        store.read(worldId),
         (save) => {
-          if (!save) return stay("No save found");
+          if (!save) return { stay: "No save found", ms: 1400 };
           say("Loaded");
-          remountIn(120);
+          return { remountIn: 120 };
         },
-        () => stay("Couldn't read the save")
+        "Couldn't read the save"
       );
     },
     reset() {
+      if (handover) return;
       say("Resetting...", null);
-      held = true; // before the delete, or an autosave during it brings the save back
-      void store.remove(worldId).then(
-        () => remountIn(500),
-        () => {
-          held = false;
-          say("Reset failed");
-        }
-      );
+      handover = { looking: false }; // before the delete, or an autosave during it brings the save back
+      whenSettled(handover, store.remove(worldId), () => ({ remountIn: 500 }), "Reset failed");
     },
     hold() {
       held = true;
     },
     close(engine) {
-      clearTimeout(remounting);
+      clearTimeout(handover?.remount);
+      // A load that hasn't found a save yet has rolled nothing back, and there may
+      // be none: until it has, leaving saves the session like any other time.
+      if (handover?.looking) handover = null;
       write(engine, true);
+      handover = null;
       held = false;
     }
   };
