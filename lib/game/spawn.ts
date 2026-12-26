@@ -1,5 +1,6 @@
 import * as THREE from "three";
 import { BiomeId, BlockId, isSlabBlock, VoxelWorld } from "@/lib/world";
+import type { DimensionId } from "@/lib/game/types";
 
 export type SurfaceYAtFn = (x: number, z: number) => number;
 
@@ -106,6 +107,24 @@ export function findSpawnOnLand(world: VoxelWorld, centerX: number, centerZ: num
 /** True when the surface position is dry: not a flooded column (seabed/lake floor). */
 function isDrySurface(world: VoxelWorld, x: number, y: number, z: number): boolean {
   return world.get(Math.floor(x), y, Math.floor(z)) !== BlockId.Water;
+}
+
+/**
+ * A safe place to stand near (centerX, centerZ) in whichever dimension this is:
+ * a first spawn, a join, an unstick. The nether needs its own search because
+ * findSpawnOnLand reads highestSolidY, which in a roofed world is the bedrock
+ * ceiling, and out-of-bounds cells read as air, so the roof PASSES its safety
+ * checks.
+ */
+export function findWorldSpawn(
+  world: VoxelWorld,
+  dimension: DimensionId,
+  surfaceYAt: SurfaceYAtFn,
+  centerX: number,
+  centerZ: number
+): { x: number; y: number; z: number } {
+  if (dimension === "nether") return findNetherSpawn(world, surfaceYAt, Math.floor(centerX), Math.floor(centerZ));
+  return findSpawnOnLand(world, centerX, centerZ);
 }
 
 export function randomLandPoint(world: VoxelWorld, surfaceYAt: SurfaceYAtFn, rng: () => number = Math.random): THREE.Vector3 {

@@ -29,6 +29,44 @@ function calm(engine: GameEngine): void {
 }
 
 describe("players map", () => {
+  test("state.timers reads and writes every one of the primary player's timers", () => {
+    const { state } = makeEngine();
+    for (const key of Object.keys(state.player.timers) as Array<keyof typeof state.player.timers>) {
+      expect([key, state.timers[key]]).toEqual([key, state.player.timers[key]]);
+    }
+    state.timers.portalLatched = true;
+    expect(state.player.timers.portalLatched).toBe(true);
+  });
+
+  test("a player who joins the nether with no saved place starts in a cavern, not on the roof", () => {
+    const engine = new GameEngine({
+      seed: 1337,
+      rng: mulberry32(42),
+      worldSize: { x: 64, y: 150, z: 64 },
+      dimension: "nether",
+      authority: "server",
+      headless: true
+    });
+    const joined = engine.addPlayer({ id: "acct-2" });
+    const { world, player } = engine.state;
+    // The first player boots through the dimension's own search; a later one must land in the same place.
+    expect(joined.position).toEqual(player.position);
+    expect(joined.position.y).toBeLessThan(world.highestSolidY(Math.floor(joined.position.x), Math.floor(joined.position.z)));
+  });
+
+  test("a stray game-over flag spectates only in a hardcore world", () => {
+    const save = makeEngine().serialize();
+    const stray = { ...save.players[0], id: "acct-2", gameMode: "survival" as const, gameOver: true };
+
+    const normal = makeEngine();
+    expect(normal.addPlayer({ id: "acct-2", restore: stray })).toMatchObject({ gameMode: "survival", gameOver: false, isFlying: false });
+    const reloaded = new GameEngine({ save: { ...save, players: [{ ...stray, id: LOCAL_PLAYER_ID }] }, worldSize: { x: 64, y: 150, z: 64 } });
+    expect(reloaded.state.player).toMatchObject({ gameMode: "survival", gameOver: false });
+
+    const hardcore = new GameEngine({ seed: 1337, hardcore: true, worldSize: { x: 64, y: 150, z: 64 }, authority: "server", headless: true });
+    expect(hardcore.addPlayer({ id: "acct-2", restore: stray })).toMatchObject({ gameMode: "spectator", gameOver: true, isFlying: true });
+  });
+
   test("addPlayer joins a second player; removePlayer serializes them back out", () => {
     const engine = makeEngine();
     const second = engine.addPlayer({ id: "acct-2" });
@@ -80,10 +118,12 @@ describe("players map", () => {
     const savedCreative = engine.removePlayer("c");
     expect(engine.addPlayer({ id: "c", restore: savedCreative }).gameMode).toBe("creative");
 
-    const dead = engine.addPlayer({ id: "d" });
+    // Only a hardcore run ends in a game over.
+    const hardcore = new GameEngine({ seed: 1337, hardcore: true, worldSize: { x: 64, y: 150, z: 64 }, authority: "server", headless: true });
+    const dead = hardcore.addPlayer({ id: "d" });
     dead.gameOver = true;
-    const savedDead = engine.removePlayer("d");
-    const rejoinedDead = engine.addPlayer({ id: "d", restore: savedDead });
+    const savedDead = hardcore.removePlayer("d");
+    const rejoinedDead = hardcore.addPlayer({ id: "d", restore: savedDead });
     expect(rejoinedDead.gameOver).toBe(true);
     expect(rejoinedDead.gameMode).toBe("spectator"); // a dead world spectates
   });

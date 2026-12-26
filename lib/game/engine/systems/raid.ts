@@ -1,8 +1,16 @@
-import { RAID_RADIUS, RAID_REWARD_EMERALDS, RAID_REWARD_XP, RAID_WAVE_COUNT, RAID_WAVE_DELAY_SECONDS, RAID_WAVE_SIZE } from "@/lib/game/config";
+import {
+  RAID_RADIUS,
+  RAID_REWARD_EMERALDS,
+  RAID_REWARD_XP,
+  RAID_TRIGGER_DISTANCE,
+  RAID_WAVE_COUNT,
+  RAID_WAVE_DELAY_SECONDS,
+  RAID_WAVE_SIZE
+} from "@/lib/game/config";
 import { hostilesSpawn } from "@/lib/game/difficulties";
 import { adjustSlotCount } from "@/lib/game/inventory";
 import { randomLandPointNear, type SurfaceYAtFn } from "@/lib/game/spawn";
-import type { EmitGameEvent, GameState } from "../state";
+import type { EmitGameEvent, GameState, PlayerState } from "../state";
 import { pushMob } from "./spawnDirector";
 import { awardXp } from "./xp";
 
@@ -38,6 +46,35 @@ export function startRaid(state: GameState, cx: number, cz: number): boolean {
   // otherwise keep the next raid's wave gate shut.
   if (state.raid || !hostilesSpawn(state.difficulty) || raidersNearCenter(state, { x: cx, z: cz }) > 0) return false;
   state.raid = { center: { x: cx, z: cz }, wavesSpawned: 0, totalWaves: RAID_WAVE_COUNT, waveTimer: 0 };
+  return true;
+}
+
+/**
+ * Sounds a held Ominous Horn at the nearest village (within RAID_TRIGGER_DISTANCE)
+ * to start a raid, consuming the horn. Refuses (keeping it) when a raid is already
+ * running; does nothing (returns false, so placement falls through) when no village
+ * is in range or the difficulty is Peaceful.
+ */
+export function trySoundHorn(state: GameState, player: PlayerState, emit: EmitGameEvent): boolean {
+  const slot = player.inventory[player.selectedSlot];
+  if (slot?.id !== "ominous_horn" || slot.count <= 0) return false;
+  if (state.raid) {
+    emit({ type: "raidFailed" });
+    return true;
+  }
+  const { x, z } = player.position;
+  let nearest: { x: number; z: number } | null = null;
+  let bestSq = RAID_TRIGGER_DISTANCE * RAID_TRIGGER_DISTANCE;
+  for (const site of state.villageSites) {
+    const d = (site.x - x) * (site.x - x) + (site.z - z) * (site.z - z);
+    if (d < bestSq) {
+      bestSq = d;
+      nearest = site;
+    }
+  }
+  if (!nearest || !startRaid(state, nearest.x, nearest.z)) return false;
+  player.inventory = adjustSlotCount(player.inventory, "ominous_horn", -1, player.selectedSlot) ?? player.inventory;
+  emit({ type: "raidStarted", totalWaves: RAID_WAVE_COUNT });
   return true;
 }
 

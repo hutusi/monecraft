@@ -1,12 +1,12 @@
 import * as THREE from "three";
 import { BlockId, voxelRaycast, type VoxelWorld } from "@/lib/world";
-import { EYE_HEIGHT, MINE_REACH, PORTAL_DWELL_SECONDS, PORTAL_MAX_INTERIOR, PORTAL_MIN_INTERIOR, PORTAL_SEARCH_RADIUS } from "@/lib/game/config";
+import { MINE_REACH, PORTAL_DWELL_SECONDS, PORTAL_MAX_INTERIOR, PORTAL_MIN_INTERIOR, PORTAL_SEARCH_RADIUS } from "@/lib/game/config";
 import { canEditBlocks } from "@/lib/game/gameModes";
 import { consumeToolDurability } from "@/lib/game/inventory";
 import type { SurfaceYAtFn } from "@/lib/game/spawn";
 import type { BlockChangeTracker } from "../blockChanges";
 import type { EmitGameEvent, GameState, PlayerState } from "../state";
-import { lookDirection } from "./playerMotion";
+import { lookDirection, playerEye } from "./playerMotion";
 
 const scratchEye = new THREE.Vector3();
 const scratchDir = new THREE.Vector3();
@@ -109,7 +109,7 @@ export function tryIgnitePortal(state: GameState, player: PlayerState, emit: Emi
   // Adventure (which can't edit blocks) can't ignite. Falls through silently,
   // mirroring placeSelectedBlock's own canEditBlocks gate.
   if (!canEditBlocks(player.gameMode)) return false;
-  scratchEye.set(player.position.x, player.position.y + EYE_HEIGHT, player.position.z);
+  playerEye(player, scratchEye);
   lookDirection(player.yaw, player.pitch, scratchDir);
   const result = voxelRaycast(state.world, scratchEye, scratchDir, MINE_REACH);
   if (!result) return false;

@@ -1,7 +1,6 @@
 import * as THREE from "three";
 import { BlockId, waterSurfaceRaycast } from "@/lib/world";
 import {
-  EYE_HEIGHT,
   FISHING_BITE_MAX_SECONDS,
   FISHING_BITE_MIN_SECONDS,
   FISHING_BITE_WINDOW_SECONDS,
@@ -12,7 +11,7 @@ import {
 import { rollFishingCatch } from "@/lib/game/fishingLoot";
 import { adjustSlotCount, consumeToolDurability } from "@/lib/game/inventory";
 import type { EmitGameEvent, GameState, PlayerState } from "../state";
-import { lookDirection } from "./playerMotion";
+import { lookDirection, playerEye } from "./playerMotion";
 import { awardXp } from "./xp";
 
 const scratchEye = new THREE.Vector3();
@@ -55,7 +54,7 @@ export function tryFish(state: GameState, player: PlayerState, emit: EmitGameEve
   }
 
   const { world } = state;
-  scratchEye.set(player.position.x, player.position.y + EYE_HEIGHT, player.position.z);
+  playerEye(player, scratchEye);
   lookDirection(player.yaw, player.pitch, scratchDir);
   const cell = waterSurfaceRaycast(world, scratchEye, scratchDir, FISHING_REACH);
   if (!cell) return true; // the rod still claims the click; there's just no water to cast at

@@ -14,7 +14,7 @@ import { groupRecipes } from "@/lib/game/recipes";
 import { tradeProfession } from "@/lib/game/trades";
 import { itemIconUrl } from "@/lib/ui/sprites";
 import type { GameMode } from "@/lib/game/gameModes";
-import type { ArmorSlot, EnchantmentId, EquippedArmor, InventorySlot, Profession, Recipe } from "@/lib/game/types";
+import type { ArmorSlot, CraftingStation, EnchantmentId, EquippedArmor, InventorySlot, Profession, Recipe } from "@/lib/game/types";
 
 type InventoryPanelProps = {
   inventory: InventorySlot[];
@@ -22,7 +22,7 @@ type InventoryPanelProps = {
   selectedHotbarSlot: number;
   hotbarSlots: number;
   recipes: Recipe[];
-  craftingStation: "furnace" | "villager" | "brewing" | "enchanting" | "anvil" | "grindstone" | null;
+  craftingStation: CraftingStation | null;
   /** Open villager's profession — filters the Trading panel to its offers, or null. */
   activeVillagerProfession: Profession | null;
   /** Current game mode — Creative swaps the recipe book for the item palette. */

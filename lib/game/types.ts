@@ -85,7 +85,7 @@ export type Recipe = {
    * "furnace" smelts; "villager" is a trade offer, unlocked while trading with a
    * villager; "brewing" is a potion recipe, unlocked at a brewing stand.
    */
-  station?: "furnace" | "villager" | "brewing";
+  station?: Extract<CraftingStation, "furnace" | "villager" | "brewing">;
 };
 
 export type MobKind =
@@ -116,6 +116,9 @@ export type MobKind =
  * pet becomes "ally". Persisted with the mob (save v14+).
  */
 export type MobFaction = "wild" | "hostile" | "ally" | "villager" | "raider";
+
+/** What can open the inventory in a mode of its own: the five station blocks, and a villager's trades. */
+export type CraftingStation = "furnace" | "villager" | "brewing" | "enchanting" | "anvil" | "grindstone";
 
 /**
  * A villager's trade profession — it offers only the trades tagged with its

@@ -18,55 +18,21 @@ import {
   type WorldType
 } from "@/lib/world";
 import {
-  ANVIL_COMBINE_COST_LEVELS,
-  ANVIL_RENAME_COST_LEVELS,
-  ANVIL_REPAIR_COST_LEVELS,
-  BABY_SCALE,
-  BOSS_HP,
-  BOSS_SUMMON_RADIUS,
   DAY_CYCLE_SECONDS,
-  EYE_HEIGHT,
   FLY_SPEED,
   GRAVITY,
   JUMP_VELOCITY,
-  ENCHANT_COST_LEVELS,
-  HOTBAR_SLOTS,
-  MAX_HUNGER,
-  MAX_HEARTS,
-  MAX_OXYGEN,
   MINE_REACH,
-  PET_FIGHT_RANGE,
-  PET_TAMED_HP,
-  POISON_DURATION,
   POISON_FLOOR_HP,
   PLAYER_HALF_WIDTH,
   PLAYER_HEIGHT,
-  RAID_TRIGGER_DISTANCE,
-  RAID_WAVE_COUNT,
   RENDER_RADIUS,
-  ROTTEN_FLESH_POISON_CHANCE,
   SLEEP_FADE_SECONDS,
   SPRINT_SPEED,
   STUCK_RESET_SECONDS,
   WAKE_DAY_PHASE,
   WORLDGEN_VERSION
 } from "@/lib/game/config";
-import { bossTracking, trackTarget, type BossTracking } from "@/lib/game/bossTracking";
-import { createEmptyArmorEquipment, createEmptySlot, createInitialInventory, ITEM_DEF_BY_ID, maxStackSizeForItem } from "@/lib/game/items";
-import {
-  canMaterialRepair,
-  combineSlots,
-  findSacrificeIndex,
-  isAnvilGear,
-  materialRepair,
-  repairMaterialFor,
-  sanitizeCustomName,
-  wouldCombineHelp
-} from "@/lib/game/anvil";
-import { canStripEnchantments, enchantRefund, stripEnchantments } from "@/lib/game/grindstone";
-import { RECIPES } from "@/lib/game/recipes";
-import { tradeProfession } from "@/lib/game/trades";
-import * as inv from "@/lib/game/inventory";
 import {
   applyWorldgenGuard,
   dimensionSectionOf,
@@ -83,10 +49,8 @@ import {
   restorePlayerDimension,
   restorePlayerPosition,
   restorePortalArrival,
-  restoreGameMode,
   restoreDifficulty,
   restoreHardcore,
-  restoreGameOver,
   restoreSelectedSlot,
   restoreSpawnPoint,
   restoreXp,
@@ -101,20 +65,15 @@ import {
   serializeStats,
   serializeVehicles
 } from "@/lib/game/save";
-import { canEditBlocks, canInteract, isGameMode, isNoclip, type GameMode } from "@/lib/game/gameModes";
-import { hostilesSpawn, isDifficulty, type Difficulty } from "@/lib/game/difficulties";
-import { createNetherFloorYAt, createSurfaceYAt, findNetherSpawn, findSpawnOnLand, randomLandPointNear, type SurfaceYAtFn } from "@/lib/game/spawn";
-import { rollMobDrops } from "@/lib/game/mobLoot";
-import { MOB_TEMPLATES, mobHalfHeight } from "@/lib/game/mobs";
-import type { DimensionId, DimensionSection, InventorySlot, SaveData, SavedMob, SavedPlayer } from "@/lib/game/types";
+import { canEditBlocks, isNoclip, type GameMode } from "@/lib/game/gameModes";
+import { type Difficulty } from "@/lib/game/difficulties";
+import { createNetherFloorYAt, createSurfaceYAt, findWorldSpawn, randomLandPointNear, type SurfaceYAtFn } from "@/lib/game/spawn";
+import type { DimensionId, DimensionSection, SaveData, SavedPlayer } from "@/lib/game/types";
 import { createBlockChangeTracker, type DetailedEdit } from "./blockChanges";
-import { CONTAINER_SLOT_BASE, type Command } from "./commands";
+import { type Command } from "./commands";
 import {
-  createIdleInput,
-  createPlayerTimers,
   createWorldTimers,
   LOCAL_PLAYER_ID,
-  nextCameraMode,
   type FrameInput,
   type AttributedGameEvent,
   type GameEvent,
@@ -123,42 +82,42 @@ import {
   type PlayerId,
   type PlayerState
 } from "./state";
-import { allEligiblePlayersSleeping, closePanels, installPlayerAliases, mustGetPlayer, nearestPlayerTo } from "./players";
+import {
+  allEligiblePlayersSleeping,
+  canAct,
+  closePanels,
+  createPlayerState,
+  installPlayerAliases,
+  mustGetPlayer,
+  nearestPlayerTo,
+  resolvePlayerMode
+} from "./players";
 import { daylightAt, dimensionDaylightAt, tickDayNight } from "./systems/dayNight";
 import { tickWeather } from "./systems/weather";
 import { applyDamageWithArmor, applyNonLethalDamage, applyUnmitigatedDamage, tickRespawnTimer } from "./systems/playerLife";
-import { lookDirection, tickPlayerMotion, type MoveTickResult } from "./systems/playerMotion";
-import { restoreHunger, tickHungerDrain, tickHealthRegen, tickLavaExposure, tickOxygen, tickStarvation, tickWaterExposure } from "./systems/playerStats";
-import { addEffect, clearEffects, EFFECT_ORDER, hasEffect, jumpBoostBonus, speedMultiplier, strengthBonus, tickStatusEffects } from "./systems/statusEffects";
-import { awardXp, spendXpLevels, xpLevel, xpProgress } from "./systems/xp";
-import { xpForMob } from "@/lib/game/mobXp";
-import { applyEnchant, canEnchant, featherFallingReduction, knockbackBonus, lootingLevel, sharpnessBonus } from "@/lib/game/enchantments";
+import { landingDamage, lookDirection, playerEye, tickPlayerMotion, type MoveTickResult } from "./systems/playerMotion";
+import { tickHungerDrain, tickHealthRegen, tickLavaExposure, tickOxygen, tickStarvation, tickWaterExposure } from "./systems/playerStats";
+import { clearEffects, hasEffect, jumpBoostBonus, speedMultiplier, tickStatusEffects } from "./systems/statusEffects";
 import { placeSelectedBlock, resetMining, tickMining } from "./systems/mining";
-import {
-  INTERACTIVE_BLOCKS,
-  tryFeedAimedMob,
-  tryInteractBlock,
-  tryTameAimedMob,
-  tryToggleSitPet,
-  tryTradeAimedVillager,
-  tryUseHeldItem
-} from "./systems/interact";
-import { ensureArrivalPortal, tickPortalDwell, tryIgnitePortal } from "./systems/portal";
-import { isBow, tryAttackMob, tryFireBow, weaponDamage, weaponReach, type MobPositionOf } from "./systems/combat";
-import { tickThrownSpears, tryThrowSelectedSpear } from "./systems/spears";
-import { tickFishing, tryFish } from "./systems/fishing";
-import { restoreVehicle, tickCoastingMinecarts, tickVehicles, tryBoardAimedVehicle, tryPlaceVehicle } from "./systems/vehicles";
+import { INTERACTIVE_BLOCKS } from "./systems/interact";
+import { ensureArrivalPortal, tickPortalDwell } from "./systems/portal";
+import { type MobPositionOf } from "./systems/combat";
+import { tickThrownSpears } from "./systems/spears";
+import { tickFishing } from "./systems/fishing";
+import { restoreVehicle, tickCoastingMinecarts, tickVehicles } from "./systems/vehicles";
 import { tickMobs } from "./systems/mobAI";
 import { tickPrimedTnt } from "./systems/explosion";
 import { createRedstoneState, seedRedstoneCells, tickRedstone } from "./systems/redstone";
 import { tickProjectiles } from "./systems/projectileAI";
 import { tickRandomBlocks } from "./systems/randomTicks";
 import { tickBreeding } from "./systems/breeding";
-import { startRaid, tickRaid } from "./systems/raid";
+import { runCommand } from "./commandHandlers";
+import { HudProjector, tickDebugInfo } from "./snapshot";
+import { defeatMob, restorePersistedMobs } from "./systems/mobLifecycle";
+import { relocateToSafety, switchDifficulty } from "./systems/modeSwitch";
+import { tickRaid } from "./systems/raid";
 import {
   assignVillagerProfessions,
-  pushMob,
-  spawnBoss,
   spawnInitialMobs,
   spawnMobGroup,
   spawnVillageResidents,
@@ -272,15 +231,7 @@ export class GameEngine {
    */
   private actingPlayer: PlayerId | undefined = undefined;
   private snapshot: GameSnapshot;
-  // Navigation values are rounded, so the ref-equality snapshot diff updates
-  // the HUD responsively without forcing a React render for sub-block movement.
-  private lastBoss: ({ hpPercent: number } & BossTracking) | null = null;
-  private lastTreasure: BossTracking | null = null;
-  // The effects HUD projection is rebuilt only when its content (ids / rounded
-  // seconds) changes, so the snapshot ref stays stable frame-to-frame and the
-  // countdown re-renders at most ~once per second instead of every frame.
-  private lastEffectsKey = "";
-  private lastEffects: GameSnapshot["activeEffects"] = [];
+  private readonly hud = new HudProjector();
 
   constructor(options: GameEngineOptions = {}) {
     // The worldgen staleness guard runs before anything reads the save: a save
@@ -360,57 +311,13 @@ export class GameEngine {
     // saving is what lets a room hold an engine per dimension on the same VM.
     if (!this.headless) world.light = computeFullLight(world);
 
-    const firstSpawn =
-      dimension === "nether"
-        ? findNetherSpawn(world, this.surfaceYAt, Math.floor(world.sizeX / 2), Math.floor(world.sizeZ / 2))
-        : findSpawnOnLand(world, Math.floor(world.sizeX / 2), Math.floor(world.sizeZ / 2));
+    const firstSpawn = findWorldSpawn(world, dimension, this.surfaceYAt, Math.floor(world.sizeX / 2), Math.floor(world.sizeZ / 2));
     // Hardcore is resolved first because it OVERRIDES mode/difficulty: a hardcore
-    // world is locked to Survival + Hard. A persisted gameOver (the run already
-    // ended in death) boots straight into Spectator so the dead world is roamable,
-    // not playable. isFlying = (gameMode === "spectator") then yields a free camera.
+    // world is locked to Survival + Hard (resolvePlayerMode has the mode half).
     const hardcore = save ? restoreHardcore(save) : (options.hardcore ?? false);
-    const gameOver = save && savedLocal ? restoreGameOver(save, savedLocal) : false;
     // A restored save's own (possibly switched) difficulty wins; hardcore forces Hard.
     const difficulty = hardcore ? "hard" : save ? restoreDifficulty(save) : (options.difficulty ?? "normal");
-    // A restored save's own (possibly switched) mode wins; hardcore forces Survival,
-    // except after game-over, where the player spectates their dead world.
-    const gameMode = gameOver ? "spectator" : hardcore ? "survival" : savedLocal ? restoreGameMode(savedLocal) : (options.gameMode ?? "survival");
-    const localPlayer: PlayerState = {
-      id: LOCAL_PLAYER_ID,
-      position: new THREE.Vector3(firstSpawn.x, firstSpawn.y, firstSpawn.z),
-      velocity: new THREE.Vector3(),
-      yaw: 0,
-      pitch: 0,
-      onGround: false,
-      gameMode,
-      isFlying: gameMode === "spectator", // Spectator is always airborne
-      gameOver,
-      inventory: createInitialInventory(),
-      equippedArmor: createEmptyArmorEquipment(),
-      selectedSlot: 0,
-      hearts: MAX_HEARTS,
-      hunger: MAX_HUNGER,
-      oxygen: MAX_OXYGEN,
-      effects: new Map(),
-      xp: 0,
-      stats: new Map(),
-      advancements: new Set(),
-      isDead: false,
-      respawnTimer: 0,
-      spawnPoint: null,
-      mining: { targetKey: "", progress: 0 },
-      fishing: null,
-      mountedVehicleId: null,
-      inventoryOpen: false,
-      advancementsOpen: false,
-      craftingStation: null,
-      activeVillagerProfession: null,
-      openContainerIndex: null,
-      sleeping: false,
-      input: createIdleInput(),
-      remoteMove: null,
-      timers: createPlayerTimers()
-    };
+    const localPlayer = createPlayerState(LOCAL_PLAYER_ID, firstSpawn, resolvePlayerMode(hardcore, savedLocal, options.gameMode));
 
     this.state = installPlayerAliases({
       world,
@@ -466,7 +373,7 @@ export class GameEngine {
       this.state.lootedWorldgenChests = new Set(readLootedChests(section));
       // Restore persisted mobs (tamed pets) BEFORE spawnInitialMobs seeds the
       // fungible population, so the world stays alive and pets simply pre-exist.
-      this.restorePersistedMobs(restoreMobs(section));
+      restorePersistedMobs(this.state, restoreMobs(section), this.rng, this.surfaceYAt);
       for (const vehicle of restoreVehicles(section)) {
         restoreVehicle(this.state, vehicle.kind, vehicle.x, vehicle.y, vehicle.z, vehicle.yaw);
       }
@@ -501,7 +408,7 @@ export class GameEngine {
       !isNoclip(localPlayer.gameMode) &&
       (collidesAt(world, localPlayer.position, PLAYER_HALF_WIDTH, PLAYER_HEIGHT) || localPlayer.position.y < 2)
     ) {
-      this.forceUnstuck(localPlayer);
+      relocateToSafety(this.state, localPlayer, this.surfaceYAt);
     }
 
     spawnInitialMobs(this.state, this.rng, this.surfaceYAt);
@@ -532,7 +439,7 @@ export class GameEngine {
     // false) starts with zero players — either way building one here would
     // dereference the missing primary player's aliases. The replica gets its
     // real snapshot the moment addPlayer seats the primary.
-    this.snapshot = this.headless || !this.state.players.has(this.state.primaryPlayerId) ? ({} as GameSnapshot) : this.buildSnapshot();
+    this.snapshot = this.headless || !this.state.players.has(this.state.primaryPlayerId) ? ({} as GameSnapshot) : this.hud.project(this.state, this);
   }
 
   /**
@@ -596,13 +503,12 @@ export class GameEngine {
     player.pitch = Math.max(-Math.PI / 2 + 0.01, Math.min(Math.PI / 2 - 0.01, pose.pitch));
     player.onGround = pose.onGround;
 
-    // Landing: the same threshold/formula as tickPlayerMotion, on the
-    // velocity the pose stream implies (Feather Falling honored, armor path).
+    // Landing: judged by the same rule as local physics, on the velocity the
+    // pose stream implies.
     const didLand = !wasGrounded && pose.onGround && verticalSpeed < 0;
-    if (!free && didLand && verticalSpeed < -14) {
-      const raw = Math.min(19, Math.floor((-verticalSpeed - 13) * 0.5));
-      const softened = raw * (1 - featherFallingReduction(player.equippedArmor.boots));
-      this.damageCombat(player, Math.max(1, Math.round(softened)));
+    if (!free && didLand) {
+      const damage = landingDamage(player, -verticalSpeed);
+      if (damage > 0) this.damageCombat(player, damage);
     }
 
     const moving = horizontal > 1e-3;
@@ -662,7 +568,7 @@ export class GameEngine {
       if (state.sleepTimer > 0) state.sleepTimer = Math.max(0, state.sleepTimer - dt);
       tickDayNight(state, dt);
       tickWeather(state);
-      this.tickDebugInfo(dt);
+      tickDebugInfo(state, dt);
       this.refreshSnapshot();
       return;
     }
@@ -726,7 +632,7 @@ export class GameEngine {
     tickThrownSpears(state, dt, this.removeMobAt, this.emit);
     tickBreeding(state, dt, this.rng, this.surfaceYAt, this.emit);
     tickRaid(state, dt, { surfaceYAt: this.surfaceYAt, rng: this.rng, emit: this.emit });
-    this.tickDebugInfo(dt);
+    tickDebugInfo(state, dt);
 
     this.refreshSnapshot();
   }
@@ -754,7 +660,7 @@ export class GameEngine {
       const inBadState = collidesAt(state.world, player.position, PLAYER_HALF_WIDTH, PLAYER_HEIGHT) || player.position.y < 2;
       player.timers.stuckTimer = inBadState ? player.timers.stuckTimer + dt : 0;
       if (player.timers.stuckTimer > STUCK_RESET_SECONDS) {
-        this.forceUnstuck(player);
+        relocateToSafety(state, player, this.surfaceYAt);
         player.timers.stuckTimer = 0;
       }
     }
@@ -841,309 +747,22 @@ export class GameEngine {
     const priorActor = this.actingPlayer;
     this.actingPlayer = player.id;
     try {
-      this.dispatchCommand(state, player, command, opts);
-    } finally {
-      this.actingPlayer = priorActor;
-    }
-  }
-
-  private dispatchCommand(state: GameState, player: PlayerState, command: Command, opts?: DispatchOptions): void {
-    switch (command.type) {
-      case "selectSlot": {
-        if (command.index >= 0 && command.index < Math.min(HOTBAR_SLOTS, player.inventory.length)) {
-          player.selectedSlot = command.index;
-        }
-        break;
-      }
-      case "toggleInventory": {
-        if (!canInteract(player.gameMode)) break; // Spectator has no inventory
-        if (player.inventoryOpen) {
-          closePanels(player); // leaving the panel closes the station, trades or chest behind it
-        } else {
-          player.inventoryOpen = true;
-          player.advancementsOpen = false; // the two full-screen overlays are mutually exclusive
-        }
-        break;
-      }
-      case "closePanels": {
-        closePanels(player);
-        break;
-      }
-      case "toggleAdvancements": {
-        // A read-only progression overlay — available in any mode (even Spectator).
-        player.advancementsOpen = !player.advancementsOpen;
-        if (player.advancementsOpen) closePanels(player); // mutually exclusive with the inventory panel
-        break;
-      }
-      case "craft": {
-        const recipe = RECIPES.find((entry) => entry.id === command.recipeId);
-        if (!recipe || player.isDead || !canInteract(player.gameMode)) break;
-        // Station recipes (e.g. furnace smelting) require that station to be open.
-        // The UI gates these too, but dispatch is the spoofable surface to guard.
-        if (recipe.station && recipe.station !== player.craftingStation) break;
-        // A villager trade additionally requires the open villager's profession —
-        // you can't craft a blacksmith trade while talking to a farmer.
-        if (recipe.station === "villager" && tradeProfession(recipe.id) !== player.activeVillagerProfession) break;
-        const next = inv.craft(player.inventory, recipe);
-        if (!next) break;
-        player.inventory = next;
-        // A broadly-useful craft signal: drives items_crafted + the craft/brew/trade
-        // advancements. Station recipes still emit `smelted` for the audio director.
-        this.emit({ type: "crafted", recipeId: recipe.id });
-        if (recipe.station) this.emit({ type: "smelted" });
-        break;
-      }
-      case "swapSlots": {
-        if (!canInteract(player.gameMode)) break;
-        player.inventory = inv.swapSlots(player.inventory, command.from, command.to) ?? player.inventory;
-        break;
-      }
-      case "moveStack": {
-        if (!canInteract(player.gameMode)) break;
-        this.applyMoveStack(player, command.from, command.to);
-        break;
-      }
-      case "toggleEquipArmor": {
-        if (!canInteract(player.gameMode)) break;
-        const equip = inv.toggleEquipArmor(player.inventory, player.equippedArmor, command.index);
-        if (equip) {
-          player.inventory = equip.slots;
-          player.equippedArmor = equip.equipped;
-        }
-        break;
-      }
-      case "unequipArmor": {
-        if (!canInteract(player.gameMode)) break;
-        const unequip = inv.unequipArmor(player.inventory, player.equippedArmor, command.slot);
-        if (unequip) {
-          player.inventory = unequip.slots;
-          player.equippedArmor = unequip.equipped;
-        }
-        break;
-      }
-      case "eatFood": {
-        if (player.isDead || player.inventoryOpen || state.sleepTimer > 0 || !canInteract(player.gameMode)) break;
-        const slot = player.inventory[player.selectedSlot];
-        if (!slot?.id || slot.kind !== "food" || !slot.hunger || slot.count <= 0) break;
-        const next = inv.adjustSlotCount(player.inventory, slot.id, -1, player.selectedSlot);
-        if (!next) break;
-        player.inventory = next;
-        player.hunger = restoreHunger(player.hunger, slot.hunger);
-        // Rotten flesh sometimes poisons — a never-lethal nibble of risk on the
-        // most desperate food. Uses the injected rng so the roll is deterministic.
-        if (slot.id === "rotten_flesh" && this.rng() < ROTTEN_FLESH_POISON_CHANCE) {
-          addEffect(player, "poison", POISON_DURATION);
-        }
-        this.emit({ type: "ateFood" });
-        break;
-      }
-      case "drinkPotion": {
-        if (player.isDead || player.inventoryOpen || state.sleepTimer > 0 || !canInteract(player.gameMode)) break;
-        const slot = player.inventory[player.selectedSlot];
-        if (!slot?.id || !slot.effect || slot.count <= 0) break;
-        const next = inv.adjustSlotCount(player.inventory, slot.id, -1, player.selectedSlot);
-        if (!next) break;
-        player.inventory = next;
-        addEffect(player, slot.effect.id, slot.effect.durationSeconds);
-        this.emit({ type: "drankPotion" });
-        break;
-      }
-      case "enchant": {
-        // Only at an open enchanting table; applies to the selected item instance.
-        if (player.isDead || !canInteract(player.gameMode) || player.craftingStation !== "enchanting") break;
-        const slot = player.inventory[player.selectedSlot];
-        if (!canEnchant(slot, command.enchant)) break;
-        if (!spendXpLevels(player, ENCHANT_COST_LEVELS)) break; // too few levels
-        const next = [...player.inventory];
-        next[player.selectedSlot] = applyEnchant(slot, command.enchant);
-        player.inventory = next;
-        this.emit({ type: "enchanted", enchant: command.enchant });
-        break;
-      }
-      case "anvilCombine": {
-        // Combine a duplicate of the selected gear into it: repair + merge enchants.
-        if (player.isDead || !canInteract(player.gameMode) || player.craftingStation !== "anvil") break;
-        const i = player.selectedSlot;
-        const target = player.inventory[i];
-        if (!isAnvilGear(target)) break;
-        const sacrifice = findSacrificeIndex(player.inventory, i);
-        if (sacrifice < 0 || !wouldCombineHelp(target, player.inventory[sacrifice])) break;
-        if (!spendXpLevels(player, ANVIL_COMBINE_COST_LEVELS)) break;
-        const next = [...player.inventory];
-        next[i] = combineSlots(target, player.inventory[sacrifice]);
-        next[sacrifice] = createEmptySlot();
-        player.inventory = next;
-        this.emit({ type: "anvilCombined" });
-        break;
-      }
-      case "anvilRepair": {
-        // Repair the selected gear by consuming one unit of its tier material.
-        if (player.isDead || !canInteract(player.gameMode) || player.craftingStation !== "anvil") break;
-        const i = player.selectedSlot;
-        const target = player.inventory[i];
-        if (!canMaterialRepair(target, player.inventory)) break;
-        const material = repairMaterialFor(target)!;
-        if (!spendXpLevels(player, ANVIL_REPAIR_COST_LEVELS)) break;
-        const consumed = inv.adjustSlotCount(player.inventory, material, -1);
-        if (!consumed) break; // belt-and-braces: canMaterialRepair already verified stock
-        consumed[i] = materialRepair(target);
-        player.inventory = consumed;
-        this.emit({ type: "anvilRepaired" });
-        break;
-      }
-      case "anvilRename": {
-        // Rename the selected durable item (or clear the name with "").
-        if (player.isDead || !canInteract(player.gameMode) || player.craftingStation !== "anvil") break;
-        const slot = player.inventory[player.selectedSlot];
-        if (!isAnvilGear(slot)) break;
-        const name = sanitizeCustomName(command.name);
-        if ((slot.customName ?? "") === name) break; // no-op: nothing to charge for
-        if (!spendXpLevels(player, ANVIL_RENAME_COST_LEVELS)) break;
-        const next = [...player.inventory];
-        next[player.selectedSlot] = { ...slot, customName: name || undefined };
-        player.inventory = next;
-        this.emit({ type: "anvilRenamed" });
-        break;
-      }
-      case "grindstoneStrip": {
-        // Strip the selected gear's enchantments, refunding XP for them.
-        if (player.isDead || !canInteract(player.gameMode) || player.craftingStation !== "grindstone") break;
-        const slot = player.inventory[player.selectedSlot];
-        if (!canStripEnchantments(slot)) break;
-        player.xp += enchantRefund(slot);
-        const next = [...player.inventory];
-        next[player.selectedSlot] = stripEnchantments(slot);
-        player.inventory = next;
-        this.emit({ type: "grindstoneStripped" });
-        break;
-      }
-      case "placeBlock": {
-        if (player.isDead || player.inventoryOpen || state.sleepTimer > 0 || !canInteract(player.gameMode)) break;
-        // Spears consume the right-click/E action before all world interaction.
-        if (tryThrowSelectedSpear(state, player, this.emit, this.rng)) break;
-        // Right-click precedence: feed an aimed animal, then interact with the
-        // aimed block (bed, furnace), then use the held item (hoe, seeds); only
-        // place a block if none of those consumed the click.
-        // Companions: a treat tames a wild wolf/cat; otherwise toggling sit on your
-        // own pet. Both run before feeding so the bone/fish tames rather than feeds.
-        if (tryTameAimedMob(state, player, this.emit, this.rng)) break;
-        if (tryFeedAimedMob(state, player, this.emit)) break;
-        if (tryToggleSitPet(state, player, this.emit)) break;
-        if (tryTradeAimedVillager(state, player, this.emit)) break;
-        // Boarding runs everywhere the switch runs: single-player, and on the
-        // authoritative server (the right-click arrives as a networked placeBlock
-        // cmd). While mounted the server owns the rider's position and streams it
-        // via the SelfDelta — the replica never dispatches placeBlock locally
-        // (routeDispatch sends it up), so no client-owned pose fights it.
-        if (tryBoardAimedVehicle(state, player, this.emit)) break;
-        if (tryInteractBlock(state, player, this.emit)) break;
-        if (this.trySummonBoss(player)) break;
-        if (this.tryStartRaid(player)) break;
-        if (tryFish(state, player, this.emit, this.rng)) break;
-        if (tryPlaceVehicle(state, player, this.emit)) break;
-        // Portal ignition is single-player only for now: a replica routes this
-        // cmd to the server, whose engine (authority "server") denies with the
-        // "online" reason — the event replicates back and the shell explains.
-        if (tryIgnitePortal(state, player, this.emit, this.portalsEnabled, this.rng)) break;
-        if (tryUseHeldItem(state, player, this.emit, this.rng)) break;
-        placeSelectedBlock(state, player, this.emit);
-        break;
-      }
-      case "attack": {
-        if (player.isDead || player.inventoryOpen || state.sleepTimer > 0 || !canInteract(player.gameMode)) break;
-        this.emit({ type: "attackSwung" });
-        // A held bow fires arrows instead of meleeing; tryFireBow no-ops on
-        // cooldown or with no arrows, but the swing animation still plays.
-        if (isBow(player.inventory[player.selectedSlot])) {
-          tryFireBow(state, player, this.emit, this.rng);
-          break;
-        }
-        const heldWeapon = player.inventory[player.selectedSlot];
-        const hitKind = tryAttackMob(
+      runCommand(
+        {
           state,
           player,
-          weaponDamage(player) + strengthBonus(player) + sharpnessBonus(heldWeapon),
-          this.removeMobAt,
-          weaponReach(player),
-          knockbackBonus(heldWeapon),
-          lootingLevel(heldWeapon),
-          opts?.mobPosOf
-        );
-        if (hitKind) {
-          this.emit({ type: "mobHit", kind: hitKind });
-          player.inventory = inv.consumeToolDurability(player.inventory, player.selectedSlot, 1, this.rng) ?? player.inventory;
-          resetMining(player);
-        }
-        break;
-      }
-      case "toggleFlight": {
-        // Creative only — Spectator is permanently airborne, survival can't fly.
-        if (player.gameMode !== "creative" || player.isDead || player.inventoryOpen) break;
-        player.isFlying = !player.isFlying;
-        break;
-      }
-      case "creativeGiveItem": {
-        // Pulls a full stack from the creative palette into the inventory
-        // (lowest empty slot first, so it lands on the hotbar). Creative only.
-        if (player.gameMode !== "creative" || !ITEM_DEF_BY_ID[command.itemId]) break;
-        player.inventory = inv.adjustSlotCount(player.inventory, command.itemId, maxStackSizeForItem(command.itemId), player.selectedSlot) ?? player.inventory;
-        break;
-      }
-      case "setGameMode": {
-        this.switchGameMode(player, command.mode);
-        break;
-      }
-      case "setDifficulty": {
-        this.switchDifficulty(command.difficulty);
-        break;
-      }
-      case "unstuck": {
-        if (player.isDead) break;
-        this.forceUnstuck(player);
-        break;
-      }
-      case "pause": {
-        // A shared world never pauses: on a server the pause menu is a purely
-        // client-side overlay, so the command is ignored outright.
-        if (this.authority === "server") break;
-        // The inventory panel, death screen, and victory screen own their
-        // lock-loss; only plain gameplay lock-loss (or an explicit Escape) opens
-        // the pause menu. Sleeping is a brief, atomic freeze — pausing mid-fade
-        // would stall the sleep timer (step early-returns on paused before sleep).
-        if (player.inventoryOpen || player.advancementsOpen || player.isDead || state.sleepTimer > 0 || state.victory || player.gameOver) break;
-        state.paused = true;
-        closePanels(player);
-        break;
-      }
-      case "resume": {
-        state.paused = false;
-        break;
-      }
-      case "toggleDebug": {
-        state.debugOpen = !state.debugOpen;
-        state.debugInfo = state.debugOpen ? this.currentDebugInfo() : null;
-        break;
-      }
-      case "toggleCameraView": {
-        // Render-only, so it works even while dead or paused (like Minecraft F5).
-        state.cameraMode = nextCameraMode(state.cameraMode);
-        break;
-      }
-      case "respawn": {
-        // Skip the rest of the countdown; the next step performs the respawn.
-        if (player.isDead) player.respawnTimer = 0;
-        break;
-      }
-      case "dismissVictory": {
-        state.victory = false;
-        break;
-      }
-      case "wakeUp": {
-        // Out of bed before the fade started (multiplayer: stop waiting on the
-        // others). Once the fade runs (sleepTimer > 0) the skip is committed.
-        if (state.sleepTimer <= 0) player.sleeping = false;
-        break;
-      }
+          emit: this.emit,
+          rng: this.rng,
+          surfaceYAt: this.surfaceYAt,
+          removeMobAt: this.removeMobAt,
+          authority: this.authority,
+          portalsEnabled: this.portalsEnabled,
+          mobPosOf: opts?.mobPosOf
+        },
+        command
+      );
+    } finally {
+      this.actingPlayer = priorActor;
     }
     this.refreshSnapshot();
   }
@@ -1168,44 +787,9 @@ export class GameEngine {
   addPlayer(spec: { id: PlayerId; gameMode?: GameMode; restore?: SavedPlayer | null }): PlayerState {
     const state = this.state;
     if (state.players.has(spec.id)) return mustGetPlayer(state, spec.id);
-    const spawn = findSpawnOnLand(state.world, Math.floor(state.world.sizeX / 2), Math.floor(state.world.sizeZ / 2));
-    const gameMode = state.hardcore ? "survival" : (spec.gameMode ?? "survival");
-    const player: PlayerState = {
-      id: spec.id,
-      position: new THREE.Vector3(spawn.x, spawn.y, spawn.z),
-      velocity: new THREE.Vector3(),
-      yaw: 0,
-      pitch: 0,
-      onGround: false,
-      gameMode,
-      isFlying: gameMode === "spectator",
-      gameOver: false,
-      inventory: createInitialInventory(),
-      equippedArmor: createEmptyArmorEquipment(),
-      selectedSlot: 0,
-      hearts: MAX_HEARTS,
-      hunger: MAX_HUNGER,
-      oxygen: MAX_OXYGEN,
-      effects: new Map(),
-      xp: 0,
-      stats: new Map(),
-      advancements: new Set(),
-      isDead: false,
-      respawnTimer: 0,
-      spawnPoint: null,
-      mining: { targetKey: "", progress: 0 },
-      fishing: null,
-      mountedVehicleId: null,
-      inventoryOpen: false,
-      advancementsOpen: false,
-      craftingStation: null,
-      activeVillagerProfession: null,
-      openContainerIndex: null,
-      sleeping: false,
-      input: createIdleInput(),
-      remoteMove: null,
-      timers: createPlayerTimers()
-    };
+    const { world } = state;
+    const spawn = findWorldSpawn(world, state.dimension, this.surfaceYAt, Math.floor(world.sizeX / 2), Math.floor(world.sizeZ / 2));
+    const player = createPlayerState(spec.id, spawn, resolvePlayerMode(state.hardcore, spec.restore ?? null, spec.gameMode));
     if (spec.restore) this.restorePlayerFields(player, spec.restore);
     // APPEARING inside a portal surface never travels — only walking in does.
     // Without this, a player who left (or was seated) latched inside a portal
@@ -1216,7 +800,7 @@ export class GameEngine {
     state.players.set(spec.id, player);
     // A replica boots playerless with a stub snapshot; the primary taking
     // their seat is when a real one first becomes buildable.
-    if (!this.headless && spec.id === state.primaryPlayerId) this.snapshot = this.buildSnapshot();
+    if (!this.headless && spec.id === state.primaryPlayerId) this.snapshot = this.hud.project(this.state, this);
     this.emit({ type: "playerJoined", playerId: spec.id });
     return player;
   }
@@ -1268,13 +852,12 @@ export class GameEngine {
     };
   }
 
-  /** Restores one player's persisted slice onto a live PlayerState (the mirror of serializePlayer). */
+  /**
+   * Restores one player's persisted slice onto a freshly created PlayerState
+   * (the mirror of serializePlayer). Their mode is already on it: createPlayerState
+   * takes it from resolvePlayerMode, which reads the same save.
+   */
   private restorePlayerFields(player: PlayerState, saved: SavedPlayer): void {
-    // Resolve mode the same way the constructor does for the primary: a dead
-    // hardcore world spectates, hardcore forces survival, else the saved mode.
-    player.gameOver = saved.gameOver === true;
-    player.gameMode = player.gameOver ? "spectator" : this.state.hardcore ? "survival" : restoreGameMode(saved);
-    player.isFlying = player.gameMode === "spectator";
     player.inventory = restoreInventorySlots(saved) ?? player.inventory;
     player.equippedArmor = restoreEquippedArmor(saved) ?? player.equippedArmor;
     player.selectedSlot = restoreSelectedSlot(saved) ?? player.selectedSlot;
@@ -1404,14 +987,14 @@ export class GameEngine {
     const state = this.state;
     const player = state.players.get(state.primaryPlayerId);
     if (!player) return null;
-    if (player.isDead || player.inventoryOpen || state.sleepTimer > 0 || !canInteract(player.gameMode) || !canEditBlocks(player.gameMode)) return null;
+    if (!canAct(state, player) || !canEditBlocks(player.gameMode)) return null;
     // Only a plain placeable block in hand: every item-driven branch of the
     // right-click chain (spear, boat, hoe, seeds, food, rod, totem, horn) is
     // excluded by kind alone.
     const slot = player.inventory[player.selectedSlot];
     if (!slot || !slot.id || slot.kind !== "block" || slot.count <= 0 || slot.blockId === undefined || slot.blockId === BlockId.Bedrock) return null;
 
-    const origin = new THREE.Vector3(player.position.x, player.position.y + EYE_HEIGHT, player.position.z);
+    const origin = playerEye(player, new THREE.Vector3());
     const direction = lookDirection(player.yaw, player.pitch, new THREE.Vector3());
     const hit = voxelRaycast(state.world, origin, direction, MINE_REACH);
     if (!hit) return null;
@@ -1492,59 +1075,22 @@ export class GameEngine {
     }
   }
 
-  /**
-   * Moves a slot between the player inventory and the open chest. Indices at or
-   * above CONTAINER_SLOT_BASE address the container; below it, the inventory.
-   * Writes back whichever of the two arrays the move touched.
-   */
-  private applyMoveStack(player: PlayerState, from: number, to: number): void {
-    const state = this.state;
-    const openIndex = player.openContainerIndex;
-    const container = openIndex !== null ? state.containers.get(openIndex) : undefined;
-    const resolve = (index: number): { arr: InventorySlot[]; local: number } | null => {
-      if (index >= CONTAINER_SLOT_BASE) return container ? { arr: container, local: index - CONTAINER_SLOT_BASE } : null;
-      return { arr: player.inventory, local: index };
-    };
-    const a = resolve(from);
-    const b = resolve(to);
-    if (!a || !b) return;
-    const moved = inv.moveStack(a.arr, a.local, b.arr, b.local);
-    if (!moved) return;
-
-    // Resolve each side's destination BEFORE writing: the first write reassigns
-    // player.inventory, which would make a later `arr === player.inventory` check
-    // stale and misroute an inventory↔inventory move into the open chest.
-    const aIsInventory = a.arr === player.inventory;
-    const bIsInventory = b.arr === player.inventory;
-    const writeBack = (isInventory: boolean, next: InventorySlot[]): void => {
-      if (isInventory) player.inventory = next;
-      else if (openIndex !== null) state.containers.set(openIndex, next);
-    };
-    writeBack(aIsInventory, moved.a);
-    writeBack(bIsInventory, moved.b);
-  }
-
   /** Armor-mitigated combat damage to a specific player (mob melee/arrows, explosions). */
   private damageCombat = (player: PlayerState, amount: number): void => {
-    const heartsBefore = player.hearts;
-    const died = applyDamageWithArmor(player, amount, this.rng);
-    if (died) {
-      if (this.state.hardcore) return void this.triggerGameOver(player);
-      clearEffects(player);
-      resetMining(player);
-      closePanels(player);
-      this.emit({ type: "died" }, player.id);
-    } else if (player.hearts < heartsBefore) {
-      this.emit({ type: "playerHurt" }, player.id);
-    }
+    this.hurt(player, () => applyDamageWithArmor(player, amount, this.rng));
   };
 
   /** Armor-bypassing environmental damage to a specific player (fall/void/lava/water/drowning/starvation). */
   private damageEnvironmental = (player: PlayerState, amount: number): void => {
+    this.hurt(player, () => applyUnmitigatedDamage(player, amount));
+  };
+
+  /** What follows any damage: the death it caused, or the hurt it left. `applyDamage` returns whether it killed. */
+  private hurt(player: PlayerState, applyDamage: () => boolean): void {
     const heartsBefore = player.hearts;
-    const died = applyUnmitigatedDamage(player, amount);
+    const died = applyDamage();
     if (died) {
-      if (this.state.hardcore) return void this.triggerGameOver(player);
+      if (this.state.hardcore) return this.triggerGameOver(player);
       clearEffects(player);
       resetMining(player);
       closePanels(player);
@@ -1552,7 +1098,7 @@ export class GameEngine {
     } else if (player.hearts < heartsBefore) {
       this.emit({ type: "playerHurt" }, player.id);
     }
-  };
+  }
 
   /**
    * Hardcore permadeath. The run is over: instead of the respawn countdown the
@@ -1576,124 +1122,10 @@ export class GameEngine {
     this.emit({ type: "gameOver" }, player.id);
   }
 
-  /**
-   * Rebuilds the live MobState for each validated SavedMob: re-grounds onto the
-   * current surface (the world may have changed since the save), assigns a fresh
-   * id via pushMob, then restores the persisted hp/faction/owner/sit/baby state.
-   * hp is clamped to the kind's template max — owned pets get a generous ceiling,
-   * since a tamed pet's hp can exceed the wild template (refined when companions land).
-   */
-  private restorePersistedMobs(saved: SavedMob[]): void {
-    for (const m of saved) {
-      const ground = this.surfaceYAt(m.x, m.z);
-      const hostile = m.faction === "hostile" || m.faction === "raider";
-      pushMob(this.state, m.kind, hostile, m.x, ground, m.z, this.rng);
-      const mob = this.state.mobs[this.state.mobs.length - 1];
-      mob.faction = m.faction;
-      // A tamed pet's hp/detectRange exceed its wild template — restore the pet
-      // ceiling and fight range so it stays a healthy, fighting ally.
-      if (m.owner != null) {
-        mob.owner = m.owner;
-        mob.hp = Math.min(m.hp, PET_TAMED_HP);
-        mob.detectRange = PET_FIGHT_RANGE;
-      } else {
-        mob.hp = Math.min(m.hp, MOB_TEMPLATES[m.kind].hp);
-      }
-      if (m.sitting) mob.sitting = true;
-      if (m.profession) mob.profession = m.profession;
-      if (m.ageTimer && m.ageTimer > 0) {
-        mob.ageTimer = m.ageTimer;
-        mob.halfHeight = mobHalfHeight(m.kind) * BABY_SCALE;
-        mob.position.y = ground + mob.halfHeight; // re-center on the shrunk height so a baby doesn't float
-      }
-    }
-  }
-
-  // `credit` (default true) gates loot + XP to the player: player/arrow/spear/
-  // explosion kills credit; the mobAI sweep passes the victim's faction so a pet's
-  // kill still feeds you, but a slain villager or pet yields nothing.
+  /** defeatMob, bound to this world: how every system that kills a mob takes it out of play. */
   private removeMobAt = (index: number, lootingLevel = 0, credit = true, creditTo?: PlayerState): void => {
-    const state = this.state;
-    const mob = state.mobs[index];
-    state.mobs.splice(index, 1);
-    // The killer: an explicit creditTo, else the player who last damaged this mob
-    // (melee/arrow/spear/pet-bite, tracked on the mob so even a sweep death — burn,
-    // explosion — credits them), else the primary. Loot, XP, and the kill's
-    // progression all follow them. A playerless room with no killer credits nobody.
-    const killer = creditTo ?? (mob.lastHitByPlayer !== undefined ? state.players.get(mob.lastHitByPlayer) : undefined);
-    const receiver = killer ?? state.players.get(state.primaryPlayerId) ?? null;
-    // Babies drop nothing — only grown animals yield loot. `lootingLevel` is the
-    // *killing* melee weapon's Looting (forwarded by tryAttackMob); indirect kills
-    // (arrows, thrown spears, explosions) pass 0, since Looting is a melee enchant.
-    const drops = credit && receiver && mob.ageTimer <= 0 ? rollMobDrops(mob.kind, this.rng, lootingLevel) : [];
-    if (receiver) {
-      for (const drop of drops) {
-        receiver.inventory = inv.adjustSlotCount(receiver.inventory, drop.itemId, drop.count) ?? receiver.inventory;
-      }
-      // XP on kill, baby-gated like drops; the boss pays a jackpot.
-      if (credit && mob.ageTimer <= 0) awardXp(receiver, xpForMob(mob.kind), this.emit);
-    }
-    // Attribute the death (and its "Monster Hunter"/"Dragon Slayer" progression)
-    // to the killer so each co-op player earns their own kills.
-    this.emit({ type: "mobDied", kind: mob.kind, x: mob.position.x, y: mob.position.y, z: mob.position.z }, receiver?.id);
-    // Drops land straight in inventory (no ground item), so announce them.
-    if (drops.length > 0) this.emit({ type: "pickedUp", items: drops }, receiver?.id);
-    // Defeating the boss is the win condition — fire the one-shot victory.
-    if (mob.kind === "boss") {
-      state.victory = true;
-      this.emit({ type: "bossDefeated", x: mob.position.x, y: mob.position.y, z: mob.position.z }, receiver?.id);
-    }
+    defeatMob(this.state, index, { lootingLevel, credit, creditTo }, this.rng, this.emit);
   };
-
-  /**
-   * Summons the boss from a held Cursed Totem at a seeded land point near the
-   * player, consuming the totem. Refuses (keeping the totem) when a boss already
-   * walks. Returns true when the click was consumed.
-   */
-  private trySummonBoss(player: PlayerState): boolean {
-    const state = this.state;
-    const slot = player.inventory[player.selectedSlot];
-    if (slot?.id !== "boss_summoner" || slot.count <= 0) return false;
-    if (state.mobs.some((mob) => mob.kind === "boss")) {
-      this.emit({ type: "summonFailed" });
-      return true;
-    }
-    const point = randomLandPointNear(state.world, this.surfaceYAt, player.position.x, player.position.z, BOSS_SUMMON_RADIUS, this.rng);
-    spawnBoss(state, point.x, point.y, point.z, this.rng);
-    player.inventory = inv.adjustSlotCount(player.inventory, "boss_summoner", -1, player.selectedSlot) ?? player.inventory;
-    this.emit({ type: "bossSummoned", x: point.x, y: point.y, z: point.z });
-    return true;
-  }
-
-  /**
-   * Sounds a held Ominous Horn at the nearest village (within RAID_TRIGGER_DISTANCE)
-   * to start a raid, consuming the horn. Refuses (keeping it) when a raid is already
-   * running; does nothing (returns false, so placement falls through) when no village
-   * is in range or the difficulty is Peaceful.
-   */
-  private tryStartRaid(player: PlayerState): boolean {
-    const state = this.state;
-    const slot = player.inventory[player.selectedSlot];
-    if (slot?.id !== "ominous_horn" || slot.count <= 0) return false;
-    if (state.raid) {
-      this.emit({ type: "raidFailed" });
-      return true;
-    }
-    const { x, z } = player.position;
-    let nearest: { x: number; z: number } | null = null;
-    let bestSq = RAID_TRIGGER_DISTANCE * RAID_TRIGGER_DISTANCE;
-    for (const site of state.villageSites) {
-      const d = (site.x - x) * (site.x - x) + (site.z - z) * (site.z - z);
-      if (d < bestSq) {
-        bestSq = d;
-        nearest = site;
-      }
-    }
-    if (!nearest || !startRaid(state, nearest.x, nearest.z)) return false;
-    player.inventory = inv.adjustSlotCount(player.inventory, "ominous_horn", -1, player.selectedSlot) ?? player.inventory;
-    this.emit({ type: "raidStarted", totalWaves: RAID_WAVE_COUNT });
-    return true;
-  }
 
   private get mobTickDeps() {
     return {
@@ -1706,92 +1138,12 @@ export class GameEngine {
   }
 
   /**
-   * Switches the live game mode (from the pause menu), resetting transient state
-   * so nothing leaks across: queued hazard damage is cleared, the bars refill
-   * (hidden anyway in no-damage modes), flight matches the mode (Spectator
-   * always airborne), open panels close, and leaving noclip lifts the player out
-   * of any wall they were sitting in.
-   */
-  private switchGameMode(player: PlayerState, next: GameMode): void {
-    const state = this.state;
-    if (state.hardcore) return; // locked to Survival (Spectator after game-over); the death transition sets the mode directly
-    if (!isGameMode(next) || next === player.gameMode || player.isDead) return;
-    player.gameMode = next;
-
-    const t = player.timers;
-    t.lavaBurnTimer = 0;
-    t.lavaDamageTimer = 0;
-    t.voidTimer = 0;
-    t.waterExposureTimer = 0;
-    t.waterDamageTimer = 0;
-    t.drownTimer = 0;
-    player.hearts = MAX_HEARTS;
-    player.hunger = MAX_HUNGER;
-    player.oxygen = MAX_OXYGEN;
-
-    player.isFlying = next === "spectator";
-    resetMining(player);
-    closePanels(player);
-
-    if (!isNoclip(next) && (collidesAt(state.world, player.position, PLAYER_HALF_WIDTH, PLAYER_HEIGHT) || player.position.y < 2)) {
-      this.forceUnstuck(player);
-    }
-  }
-
-  /**
-   * Switches the live difficulty (from the pause menu). The spawn directors and
-   * mob AI read state.difficulty every tick, so raising/lowering just changes the
-   * numbers they use next tick — the one thing needing action here is dropping to
-   * Peaceful, which must clear the hostiles already on the field (the directors
-   * only govern *new* spawns). Resetting the starvation accumulator stops a stale
-   * timer from biting right after a Peaceful→Hard flip. Unlike switchGameMode this
-   * has no respawn-coupled state to guard, so it is allowed even while dead — a
-   * player should be able to flip to Peaceful to stop a hostile pile-on.
-   */
-  /**
    * World-level difficulty switch for callers that aren't a player command —
    * a multiplayer room mirrors the owner's setDifficulty into every dimension
    * engine so e.g. Peaceful despawns hostiles everywhere at once.
    */
   setWorldDifficulty(next: Difficulty): void {
-    this.switchDifficulty(next);
-  }
-
-  private switchDifficulty(next: Difficulty): void {
-    const state = this.state;
-    if (state.hardcore) return; // locked to Hard for the world's life
-    if (!isDifficulty(next) || next === state.difficulty) return;
-    state.difficulty = next;
-    for (const p of state.players.values()) p.timers.starvationTimer = 0;
-    if (!hostilesSpawn(next)) this.despawnHostiles();
-  }
-
-  /**
-   * Silently removes every hostile mob (the Peaceful switch). A plain splice — not
-   * removeMobAt — so there is no loot, no XP, and no false boss victory; the
-   * renderer drops the orphaned models when it reconciles state.mobs by id.
-   * Descends so the splices don't shift the indices still to be visited.
-   */
-  private despawnHostiles(): void {
-    const mobs = this.state.mobs;
-    for (let i = mobs.length - 1; i >= 0; i -= 1) {
-      if (mobs[i].hostile) mobs.splice(i, 1);
-    }
-  }
-
-  private forceUnstuck(player: PlayerState): void {
-    const state = this.state;
-    // The nether needs its own relocation: findSpawnOnLand reads highestSolidY,
-    // which in a roofed world is the bedrock ceiling — and out-of-bounds cells
-    // read as air, so the roof PASSES its safety checks. Target a cavern-floor
-    // pocket via the dimension's surfaceYAt instead.
-    const safe =
-      state.dimension === "nether"
-        ? findNetherSpawn(state.world, this.surfaceYAt, Math.floor(player.position.x), Math.floor(player.position.z))
-        : findSpawnOnLand(state.world, player.position.x, player.position.z, true);
-    player.position.set(safe.x, safe.y, safe.z);
-    player.velocity.set(0, 0, 0);
-    player.onGround = false;
+    switchDifficulty(this.state, next);
   }
 
   private respawn(player: PlayerState): void {
@@ -1828,146 +1180,11 @@ export class GameEngine {
     this.emit({ type: "wokeUp" });
   }
 
-  /** Refreshes the F3 readout at ~4 Hz so React is not re-rendered every frame. */
-  private tickDebugInfo(dt: number): void {
-    const state = this.state;
-    if (!state.debugOpen) return;
-    state.timers.debugHudTimer += dt;
-    if (state.timers.debugHudTimer < 0.25) return;
-    state.timers.debugHudTimer = 0;
-    state.debugInfo = this.currentDebugInfo();
-  }
-
-  private currentDebugInfo() {
-    const { player, daylight } = this.state;
-    return {
-      x: Math.round(player.position.x * 10) / 10,
-      y: Math.round(player.position.y * 10) / 10,
-      z: Math.round(player.position.z * 10) / 10,
-      daylight: Math.round(daylight * 100) / 100
-    };
-  }
-
-  /** Boss HUD data as a ref-stable object, rebuilt only when a visible rounded value moves. */
-  private bossSnapshot(): ({ hpPercent: number } & BossTracking) | null {
-    const bossMob = this.state.mobs.find((mob) => mob.kind === "boss");
-    if (!bossMob) {
-      if (this.lastBoss !== null) this.lastBoss = null;
-      return null;
-    }
-    const percent = Math.max(0, Math.min(1, Math.round((bossMob.hp / BOSS_HP) * 100) / 100));
-    const tracking = bossTracking(this.state.player, bossMob);
-    if (
-      !this.lastBoss ||
-      percent !== this.lastBoss.hpPercent ||
-      tracking.bearingDegrees !== this.lastBoss.bearingDegrees ||
-      tracking.distanceBlocks !== this.lastBoss.distanceBlocks
-    ) {
-      this.lastBoss = { hpPercent: percent, ...tracking };
-    }
-    return this.lastBoss;
-  }
-
-  /**
-   * Treasure-compass HUD data as a ref-stable object, rebuilt only when a
-   * rounded value moves. Non-null only while the selected hotbar item is a
-   * treasure map and an unlooted buried chest remains; the target is always the
-   * nearest unlooted site, so digging one up retargets the compass for free.
-   */
-  private treasureSnapshot(): BossTracking | null {
-    const state = this.state;
-    if (state.inventory[state.selectedSlot]?.id !== "treasure_map") {
-      if (this.lastTreasure !== null) this.lastTreasure = null;
-      return null;
-    }
-    let best: { x: number; z: number } | null = null;
-    let bestSq = Infinity;
-    for (const site of state.treasureSites) {
-      if (state.lootedWorldgenChests.has(site.index)) continue;
-      const dx = site.x - state.player.position.x;
-      const dz = site.z - state.player.position.z;
-      const d = dx * dx + dz * dz;
-      if (d < bestSq) {
-        bestSq = d;
-        best = site;
-      }
-    }
-    if (!best) {
-      if (this.lastTreasure !== null) this.lastTreasure = null;
-      return null;
-    }
-    const tracking = trackTarget(state.player, best.x + 0.5, best.z + 0.5);
-    if (!this.lastTreasure || tracking.bearingDegrees !== this.lastTreasure.bearingDegrees || tracking.distanceBlocks !== this.lastTreasure.distanceBlocks) {
-      this.lastTreasure = tracking;
-    }
-    return this.lastTreasure;
-  }
-
-  /**
-   * Active effects as a ref-stable array, rebuilt only when the visible content
-   * (ids or rounded seconds) changes — `Math.ceil(remaining)` only moves on
-   * integer-second boundaries, so the HUD countdown re-renders ~1 Hz, not 60 Hz.
-   */
-  private effectsProjection(): GameSnapshot["activeEffects"] {
-    const next: GameSnapshot["activeEffects"] = [];
-    for (const id of EFFECT_ORDER) {
-      const remaining = this.state.effects.get(id);
-      if (remaining && remaining > 0) next.push({ id, seconds: Math.ceil(remaining) });
-    }
-    const key = next.map((entry) => `${entry.id}:${entry.seconds}`).join(",");
-    if (key !== this.lastEffectsKey) {
-      this.lastEffectsKey = key;
-      this.lastEffects = next;
-    }
-    return this.lastEffects;
-  }
-
-  private buildSnapshot(): GameSnapshot {
-    const state = this.state;
-    return {
-      api: this,
-      inventory: state.inventory,
-      equippedArmor: state.equippedArmor,
-      selectedSlot: state.selectedSlot,
-      gameMode: state.gameMode,
-      difficulty: state.difficulty,
-      hardcore: state.hardcore,
-      gameOver: state.gameOver,
-      isFlying: state.isFlying,
-      hearts: state.hearts,
-      hunger: state.hunger,
-      oxygen: state.oxygen,
-      daylightPercent: state.daylightPercent,
-      passiveCount: state.mobs.reduce((acc, mob) => acc + (mob.hostile ? 0 : 1), 0),
-      hostileCount: state.mobs.reduce((acc, mob) => acc + (mob.hostile ? 1 : 0), 0),
-      respawnSeconds: state.isDead ? Math.max(0, Math.ceil(state.respawnTimer)) : 0,
-      inventoryOpen: state.inventoryOpen,
-      advancementsOpen: state.advancementsOpen,
-      advancementsUnlocked: state.advancements.size,
-      paused: state.paused,
-      debugOpen: state.debugOpen,
-      debug: state.debugInfo,
-      cameraMode: state.cameraMode,
-      armorPoints: inv.equippedDefense(state.equippedArmor),
-      capsActive: state.capsActive,
-      sleeping: state.sleepTimer > 0,
-      craftingStation: state.craftingStation,
-      activeVillagerProfession: state.activeVillagerProfession,
-      container: state.openContainerIndex !== null ? (state.containers.get(state.openContainerIndex) ?? null) : null,
-      boss: this.bossSnapshot(),
-      treasure: this.treasureSnapshot(),
-      victory: state.victory,
-      activeEffects: this.effectsProjection(),
-      xpLevel: xpLevel(state.xp),
-      xpProgress: xpProgress(state.xp)
-    };
-  }
-
   private refreshSnapshot(): void {
     // A headless server room has no React shell: nobody subscribes, so the
     // (primary-player-shaped) snapshot would be pure wasted work every tick.
     if (this.headless) return;
-    const next = this.buildSnapshot();
+    const next = this.hud.project(this.state, this);
     const prev = this.snapshot;
     const changed = (Object.keys(next) as Array<keyof GameSnapshot>).some((key) => next[key] !== prev[key]);
     if (!changed) return;

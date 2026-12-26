@@ -1,7 +1,6 @@
 import * as THREE from "three";
 import { voxelRaycast } from "@/lib/world";
 import {
-  EYE_HEIGHT,
   SPEAR_HIT_RADIUS,
   SPEAR_STUCK_SECONDS,
   SPEAR_THROW_COOLDOWN_SECONDS,
@@ -11,7 +10,7 @@ import {
 } from "@/lib/game/config";
 import { consumeToolDurability } from "@/lib/game/inventory";
 import type { EmitGameEvent, GameState, PlayerState, ThrownSpearState } from "../state";
-import { lookDirection } from "./playerMotion";
+import { lookDirection, playerEye } from "./playerMotion";
 
 const scratchDirection = new THREE.Vector3();
 const scratchDisplacement = new THREE.Vector3();
@@ -24,7 +23,7 @@ export function tryThrowSelectedSpear(state: GameState, player: PlayerState, emi
   if (player.timers.spearThrowCooldown > 0) return true;
 
   lookDirection(player.yaw, player.pitch, scratchDirection);
-  const position = new THREE.Vector3(player.position.x, player.position.y + EYE_HEIGHT, player.position.z).addScaledVector(scratchDirection, 0.55);
+  const position = playerEye(player, new THREE.Vector3()).addScaledVector(scratchDirection, 0.55);
   state.thrownSpears.push({
     id: state.nextThrownSpearId,
     itemId: slot.id,

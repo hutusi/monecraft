@@ -1,4 +1,10 @@
-import { mobsThreaten } from "@/lib/game/gameModes";
+import * as THREE from "three";
+import { MAX_HEARTS, MAX_HUNGER, MAX_OXYGEN } from "@/lib/game/config";
+import { canInteract, mobsThreaten, type GameMode } from "@/lib/game/gameModes";
+import { createEmptyArmorEquipment, createInitialInventory } from "@/lib/game/items";
+import { restoreGameMode, restoreGameOver } from "@/lib/game/save";
+import type { CraftingStation, SavedPlayer } from "@/lib/game/types";
+import { createIdleInput, createPlayerTimers } from "./state";
 import type { GameState, PlayerId, PlayerState, PlayerTimers, WorldTimers } from "./state";
 
 /**
@@ -45,26 +51,6 @@ const PLAYER_ALIAS_KEYS = [
   "openContainerIndex"
 ] as const satisfies ReadonlyArray<keyof PlayerState & keyof GameState>;
 
-/** PlayerTimers keys aliased onto state.timers (world timers stay real properties there). */
-const PLAYER_TIMER_KEYS = [
-  "voidTimer",
-  "regenTimer",
-  "waterExposureTimer",
-  "waterDamageTimer",
-  "lavaBurnTimer",
-  "lavaDamageTimer",
-  "drownTimer",
-  "starvationTimer",
-  "sprintDistanceBudget",
-  "walkDistanceBudget",
-  "jumpBudget",
-  "effectRegenTimer",
-  "effectPoisonTimer",
-  "stuckTimer",
-  "spearThrowCooldown",
-  "bowCooldownTimer"
-] as const satisfies ReadonlyArray<keyof PlayerTimers>;
-
 export function getPlayer(state: GameState, id: PlayerId): PlayerState | undefined {
   return state.players.get(id);
 }
@@ -80,6 +66,58 @@ export function primaryPlayer(state: GameState): PlayerState {
 }
 
 /**
+ * The mode a player enters the world in. Hardcore overrides everything: the run
+ * is locked to Survival, and one that already ended in death is spectated, so
+ * the dead world is roamable but not playable. Otherwise a saved player keeps
+ * their own (possibly switched) mode, and a new one takes what was asked for.
+ */
+export function resolvePlayerMode(hardcore: boolean, saved: SavedPlayer | null, requested: GameMode = "survival"): Pick<PlayerState, "gameMode" | "gameOver"> {
+  if (saved && restoreGameOver({ hardcore }, saved)) return { gameMode: "spectator", gameOver: true };
+  if (hardcore) return { gameMode: "survival", gameOver: false };
+  return { gameMode: saved ? restoreGameMode(saved) : requested, gameOver: false };
+}
+
+/** A player as they first enter a world: full bars, the starter kit, nothing open. */
+export function createPlayerState(id: PlayerId, spawn: { x: number; y: number; z: number }, mode: Pick<PlayerState, "gameMode" | "gameOver">): PlayerState {
+  return {
+    id,
+    position: new THREE.Vector3(spawn.x, spawn.y, spawn.z),
+    velocity: new THREE.Vector3(),
+    yaw: 0,
+    pitch: 0,
+    onGround: false,
+    gameMode: mode.gameMode,
+    isFlying: mode.gameMode === "spectator", // Spectator is always airborne
+    gameOver: mode.gameOver,
+    inventory: createInitialInventory(),
+    equippedArmor: createEmptyArmorEquipment(),
+    selectedSlot: 0,
+    hearts: MAX_HEARTS,
+    hunger: MAX_HUNGER,
+    oxygen: MAX_OXYGEN,
+    effects: new Map(),
+    xp: 0,
+    stats: new Map(),
+    advancements: new Set(),
+    isDead: false,
+    respawnTimer: 0,
+    spawnPoint: null,
+    mining: { targetKey: "", progress: 0 },
+    fishing: null,
+    mountedVehicleId: null,
+    inventoryOpen: false,
+    advancementsOpen: false,
+    craftingStation: null,
+    activeVillagerProfession: null,
+    openContainerIndex: null,
+    sleeping: false,
+    input: createIdleInput(),
+    remoteMove: null,
+    timers: createPlayerTimers()
+  };
+}
+
+/**
  * Closes whatever the player has open over the game: their inventory and, with
  * it, the station, trades or chest that opened it. The one place that knows the
  * full set, so no caller can leave one of them behind.
@@ -89,6 +127,16 @@ export function closePanels(player: PlayerState): void {
   player.craftingStation = null;
   player.activeVillagerProfession = null;
   player.openContainerIndex = null;
+}
+
+/** Whether a player can act on the world right now: alive, awake, nothing open in front of them, and not a spectator. */
+export function canAct(state: GameState, player: PlayerState): boolean {
+  return !player.isDead && !player.inventoryOpen && state.sleepTimer <= 0 && canInteract(player.gameMode);
+}
+
+/** Whether a player is working at this station: its panel is open to them and they can still use it. */
+export function isUsingStation(player: PlayerState, station: CraftingStation): boolean {
+  return !player.isDead && canInteract(player.gameMode) && player.craftingStation === station;
 }
 
 /**
@@ -193,11 +241,13 @@ export function installPlayerAliases(base: GameStateBase): GameState {
     });
   }
 
-  for (const key of PLAYER_TIMER_KEYS) {
+  // World timers stay real properties; every player timer becomes an alias. The
+  // keys come from the timers themselves, so a new one can't be left out.
+  for (const key of Object.keys(createPlayerTimers()) as Array<keyof PlayerTimers>) {
     Object.defineProperty(state.timers, key, {
       get: () => primaryPlayer(state).timers[key],
-      set: (value: number) => {
-        primaryPlayer(state).timers[key] = value;
+      set: (value) => {
+        (primaryPlayer(state).timers as Record<typeof key, unknown>)[key] = value;
       },
       enumerable: true,
       configurable: true

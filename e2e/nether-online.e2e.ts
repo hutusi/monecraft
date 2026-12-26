@@ -103,8 +103,13 @@ test("two players cross a nether portal in an online world and come back", async
     // are clear above (the geometry anchors on them); the approach columns
     // between frame and stand may be lower but never higher (rays pass over),
     // and the two hover columns are clear up to the descent height.
+    // Never around the friend, who waits at the spawn both players share: in
+    // about one world in 25 the nearest site put them in the portal's opening,
+    // and it took them along with nobody left to see the host go.
+    const others = [...s.players.values()].filter((player) => player !== s.player).map((player) => player.position);
     const siteAt = (px: number, pz: number): number | null => {
       const zp = pz - 3;
+      if (others.some((at) => Math.abs(at.x - (px + 1)) < 4 && Math.abs(at.z - (zp + 0.5)) < 2)) return null;
       const g = s.world.highestSolidY(px, zp);
       if (g < 4 || g > s.world.sizeY - 12) return null;
       for (let x = px - 1; x <= px + 2; x += 1) {
