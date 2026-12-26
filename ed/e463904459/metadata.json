@@ -1,0 +1,35 @@
+{
+  "cli_version": "0.7.5",
+  "checkpoint_id": "ede463904459",
+  "strategy": "manual-commit",
+  "branch": "fix/online-recovery",
+  "checkpoints_count": 2,
+  "files_touched": [
+    "CHANGELOG.md",
+    "docs/online.md",
+    "docs/testing.md",
+    "e2e/cloudSaves.e2e.ts",
+    "lib/game/cloudReconcile.test.ts",
+    "lib/game/cloudReconcile.ts",
+    "lib/game/cloudSaves.test.ts",
+    "lib/game/cloudSaves.ts",
+    "lib/game/cloudSync.test.ts",
+    "lib/game/play/persistence.test.ts",
+    "lib/game/play/persistence.ts"
+  ],
+  "sessions": [
+    {
+      "metadata": "/ed/e463904459/0/metadata.json",
+      "transcript": "/ed/e463904459/0/full.jsonl",
+      "content_hash": "/ed/e463904459/0/content_hash.txt",
+      "prompt": "/ed/e463904459/0/prompt.txt"
+    }
+  ],
+  "token_usage": {
+    "input_tokens": 968,
+    "cache_creation_tokens": 4313549,
+    "cache_read_tokens": 105452694,
+    "output_tokens": 751959,
+    "api_call_count": 442
+  }
+}
