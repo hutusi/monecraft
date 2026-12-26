@@ -63,6 +63,8 @@ export function createWorldPersistence(deps: {
   let handover: Handover | null = null;
   /** Latches once another device wins a write: from then on we'd only be overwriting theirs. */
   let cloudConflict = false;
+  /** This world was reset: whatever is still going up to the account is the old one. */
+  let discarded = false;
   let uploads: CloudPushQueue | null = null;
 
   const mayWrite = () => !serverOwned && !held && !handover;
@@ -94,12 +96,18 @@ export function createWorldPersistence(deps: {
     uploads ??= createCloudPushQueue({
       // The sync cursor belongs to this local copy, not to the cloud world:
       // two local copies of one cloud world sync independently.
-      push: (save) => push(cloudId, worldId, save),
+      async push(save) {
+        const result = await push(cloudId, worldId, save);
+        // Too late to call back. The note holds while the cursor stays where it
+        // was, and this has just moved it without making the reset any less wanted.
+        if (result === "saved" && discarded) resets.mark(worldId);
+        return result;
+      },
       onConflict: (shouldWarn) => {
         cloudConflict = true;
         if (shouldWarn) say("This world changed on another device — your changes here won't sync. Reopen to catch up.");
       },
-      stopped: () => cloudConflict
+      stopped: () => cloudConflict || discarded
     });
     uploads.enqueue(data, warn);
   };
@@ -120,6 +128,20 @@ export function createWorldPersistence(deps: {
       () => quiet || say("Save failed")
     );
     upload(data, !quiet);
+  };
+
+  /** Deletes a save the account has a copy of, and sees to it that the copy doesn't come back. */
+  const discard = async () => {
+    discarded = true;
+    resets.mark(worldId); // before the delete: the tab may close as soon as that is through
+    try {
+      await store.remove(worldId);
+    } catch (error) {
+      // Still there, so it is the player's world after all, whether or not the game is still open.
+      discarded = false;
+      resets.clear(worldId);
+      throw error;
+    }
   };
 
   return {
@@ -155,9 +177,7 @@ export function createWorldPersistence(deps: {
       if (handover) return;
       say("Resetting...", null);
       handover = { looking: false }; // before the delete, or an autosave during it brings the save back
-      if (cloudId) resets.mark(worldId); // before the delete: the tab may close as soon as that is through
-      const removed = store.remove(worldId);
-      if (cloudId) removed.catch(() => resets.clear(worldId)); // whether or not the game is still open by then
+      const removed = cloudId ? discard() : store.remove(worldId);
       whenSettled(handover, removed, () => ({ remountIn: 500 }), "Reset failed");
     },
     hold() {

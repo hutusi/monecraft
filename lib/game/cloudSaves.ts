@@ -62,7 +62,9 @@ function writeRevision(scope: string, revision: number, storage: Storage = local
  * first upload replaces it. In between, a reset world looks like one whose save
  * went missing, and that gets the cloud copy back. So the reset is noted, with
  * the cursor as it was, and counts only while the cursor stays there: the first
- * upload ends it, and a save lost after that is fetched as it should be.
+ * upload ends it, and a save lost after that is fetched as it should be. An upload
+ * of the old world that was already under way moves the cursor too, so whoever
+ * sent it notes the reset again (lib/game/play/persistence.ts).
  */
 const RESET_KEY_PREFIX = "minecraft_cloud_reset_";
 const resetStamp = (scope: string, storage: Storage) => String(readRevision(scope, storage) ?? "never synced");
