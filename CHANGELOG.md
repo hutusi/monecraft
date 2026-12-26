@@ -27,6 +27,7 @@ All notable changes to this project are documented in this file.
 - **Only a pet's owner can tell it to sit or stand**: in online worlds anyone could.
 - **The breath bar works in online worlds**: it never appeared, so you drowned without warning.
 - **Someone joining can't hide a raft from the others**: a raft placed in the same instant a friend joined stayed invisible to everyone else until it moved.
+- **Resetting a cloud-synced world sticks**: leaving within a moment of the reset brought the old world back from your account the next time you opened it, or kept it from opening at all while you were offline.
 - **Friends keep moving after the server restarts**: when an online world came back from an update, a friend who had reconnected before you could stand frozen on your screen until you left and rejoined.
 - **A brief slowdown leaves nothing behind**: a raft placed while your connection was backed up stayed invisible, and an arrow that landed meanwhile stayed on screen.
 - **Load always goes back to your last save**: an autosave landing at the same moment could replace that save first, and Load then changed nothing.

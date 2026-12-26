@@ -7,7 +7,7 @@ import { reconcileCloudSave, replaceWithCloudCopy } from "./cloudReconcile";
 const LOCAL = { seed: 1 } as SaveData;
 const CLOUD = { seed: 2 } as SaveData;
 
-function harness(opts: { local: SaveData | null | Error; pull: "adopt" | "keep-local" | "conflict" | Error; writeFails?: boolean }) {
+function harness(opts: { local: SaveData | null | Error; pull: "adopt" | "keep-local" | "conflict" | Error; writeFails?: boolean; reset?: boolean }) {
   const log: string[] = [];
   const commitCursor = () => log.push("cursor");
   const deps = {
@@ -28,7 +28,8 @@ function harness(opts: { local: SaveData | null | Error; pull: "adopt" | "keep-l
       if (opts.pull === "adopt") return { kind: "adopt", save: CLOUD, commitCursor };
       if (opts.pull === "conflict") return { kind: "conflict", cloudSave: CLOUD, commitCursor };
       return { kind: "keep-local" };
-    }
+    },
+    resetStands: () => opts.reset ?? false
   };
   const open = (takeCloud = false) =>
     reconcileCloudSave(
@@ -80,6 +81,15 @@ describe("opening a cloud-linked world", () => {
   test("without one, it does", async () => {
     const { open } = harness({ local: null, pull: new UnreadableSaveError("corrupt") });
     expect(await open()).toEqual({ reason: "corrupt", copy: "cloud" });
+  });
+
+  // Its save is gone on purpose. The empty world is what the player asked for.
+  test("a world that was just reset isn't missing its save", async () => {
+    const { log, open } = harness({ local: null, reset: true, pull: "keep-local" });
+    expect(await open()).toBeUndefined();
+    expect(log).toEqual(["pull c1 for w1, local save: true"]);
+    const offline = harness({ local: null, reset: true, pull: new UnreadableSaveError("unavailable") });
+    expect(await offline.open()).toBeUndefined();
   });
 
   test("an unreadable local copy blocks the world without asking the cloud", async () => {

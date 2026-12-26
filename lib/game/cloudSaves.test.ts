@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import { gunzipJson, gzipJson, pullCloudSaveIfNewer, pushSave } from "./cloudSaves";
+import { clearReset, gunzipJson, gzipJson, markReset, pullCloudSaveIfNewer, pushSave, resetStands } from "./cloudSaves";
 import type { SaveData } from "@/lib/game/types";
 
 const REV_KEY = (scope: string) => `minecraft_cloud_rev_${scope}`; // revision cursor, keyed by local save instance
@@ -216,6 +216,44 @@ describe("pullCloudSaveIfNewer (open-time reconcile)", () => {
   // has a durable local save and a legacy timestamp T, but no revision cursor.
   // The revision alone can't say whether local descends from the current cloud —
   // the legacy T vs the server's mtime U decides, and where it can't, the player does.
+  describe("a world reset on this device", () => {
+    const reopen = (storage: Storage) => pullCloudSaveIfNewer("w1", "w1", resetStands("w1", storage), storage);
+
+    test("stays reset, although the account still has the old world", async () => {
+      const storage = fakeStorage({ [REV_KEY("w1")]: "5" });
+      markReset("w1", storage);
+      stubCloud(5);
+      expect(await reopen(storage)).toEqual({ kind: "keep-local" });
+    });
+
+    test("gives way to what another device saved since", async () => {
+      const storage = fakeStorage({ [REV_KEY("w1")]: "5" });
+      markReset("w1", storage);
+      stubCloud(6);
+      expect((await reopen(storage)).kind).toBe("adopt");
+    });
+
+    // From then on the account has the new world, and a missing local save is a lost one.
+    test("is over once the new world has been uploaded", async () => {
+      const storage = fakeStorage({ [REV_KEY("w1")]: "5" });
+      markReset("w1", storage);
+      expect(resetStands("w1", storage)).toBe(true);
+      globalThis.fetch = (async () => Response.json({ saveRevision: 6 })) as unknown as typeof fetch;
+      expect(await pushSave("w1", "w1", save, storage)).toBe("saved");
+      expect(resetStands("w1", storage)).toBe(false);
+      stubCloud(6);
+      expect((await reopen(storage)).kind).toBe("adopt");
+    });
+
+    test("is remembered per local copy, and can be taken back", () => {
+      const storage = fakeStorage();
+      markReset("w1", storage); // never synced: no cursor yet
+      expect([resetStands("w1", storage), resetStands("cloud:w1", storage)]).toEqual([true, false]);
+      clearReset("w1", storage);
+      expect(resetStands("w1", storage)).toBe(false);
+    });
+  });
+
   describe("upgraded device: local save + legacy timestamp, no revision cursor", () => {
     const T = "2026-01-01T00:00:00.000Z";
     const legacy = { [LEGACY_KEY]: JSON.stringify({ c1: T }) };

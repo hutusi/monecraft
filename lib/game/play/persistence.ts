@@ -1,5 +1,5 @@
 import { createCloudPushQueue, type CloudPushQueue } from "@/lib/game/cloudPushQueue";
-import { pushSave } from "@/lib/game/cloudSaves";
+import { clearReset, markReset, pushSave } from "@/lib/game/cloudSaves";
 import type { GameEngine } from "@/lib/game/engine/GameEngine";
 import { worldSaves, type WorldSaveStore } from "@/lib/game/saveStore";
 import type { SaveData } from "@/lib/game/types";
@@ -55,8 +55,10 @@ export function createWorldPersistence(deps: {
   remount: () => void;
   store?: Pick<WorldSaveStore, "read" | "write" | "remove" | "flushWrite">;
   push?: typeof pushSave;
+  /** Where a reset is noted, so that the account's copy doesn't undo it. */
+  resets?: { mark(localKey: string): void; clear(localKey: string): void };
 }): WorldPersistence {
-  const { worldId, cloudId, serverOwned, say, remount, store = worldSaves, push = pushSave } = deps;
+  const { worldId, cloudId, serverOwned, say, remount, store = worldSaves, push = pushSave, resets = { mark: markReset, clear: clearReset } } = deps;
   let held = false;
   let handover: Handover | null = null;
   /** Latches once another device wins a write: from then on we'd only be overwriting theirs. */
@@ -153,7 +155,10 @@ export function createWorldPersistence(deps: {
       if (handover) return;
       say("Resetting...", null);
       handover = { looking: false }; // before the delete, or an autosave during it brings the save back
-      whenSettled(handover, store.remove(worldId), () => ({ remountIn: 500 }), "Reset failed");
+      if (cloudId) resets.mark(worldId); // before the delete: the tab may close as soon as that is through
+      const removed = store.remove(worldId);
+      if (cloudId) removed.catch(() => resets.clear(worldId)); // whether or not the game is still open by then
+      whenSettled(handover, removed, () => ({ remountIn: 500 }), "Reset failed");
     },
     hold() {
       held = true;

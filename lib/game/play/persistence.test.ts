@@ -41,6 +41,7 @@ function harness(opts: { cloudId?: string; serverOwned?: boolean; pushes?: PushR
         disk.save = data;
       }
     },
+    resets: { mark: (id) => log.push(`mark ${id} reset`), clear: (id) => log.push(`unmark ${id}`) },
     push: async (cloudId, localId, data) => {
       log.push(`push ${cloudId} from ${localId} ${data.seed}`);
       return opts.pushes?.shift() ?? "saved";
@@ -162,6 +163,21 @@ describe("while a remount is on its way", () => {
     h.tryEveryWrite();
     h.persistence.close(h.engine);
     expect(h.log).toEqual(["say Resetting...", "remove w1"]);
+  });
+
+  // Or the next open finds no save here and fetches the old world back from the account.
+  test("resetting a cloud-linked world is noted before its save goes, and taken back if it stays", async () => {
+    const h = harness({ cloudId: "c1" });
+    h.persistence.reset();
+    h.persistence.close(h.engine); // the player leaves at once
+    await settle();
+    expect(h.log).toEqual(["say Resetting...", "mark w1 reset", "remove w1"]);
+    const failed = harness({ cloudId: "c1" });
+    failed.setFailing(true);
+    failed.persistence.reset();
+    failed.persistence.close(failed.engine);
+    await settle();
+    expect(failed.log).toEqual(["say Resetting...", "mark w1 reset", "remove w1", "unmark w1"]);
   });
 
   test("load and reset do remount", async () => {

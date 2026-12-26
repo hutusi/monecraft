@@ -57,6 +57,38 @@ function writeRevision(scope: string, revision: number, storage: Storage = local
   storage.setItem(REV_KEY_PREFIX + scope, String(revision));
 }
 
+/**
+ * A reset deletes the local save and leaves the cloud's until the new world's
+ * first upload replaces it. In between, a reset world looks like one whose save
+ * went missing, and that gets the cloud copy back. So the reset is noted, with
+ * the cursor as it was, and counts only while the cursor stays there: the first
+ * upload ends it, and a save lost after that is fetched as it should be.
+ */
+const RESET_KEY_PREFIX = "minecraft_cloud_reset_";
+const resetStamp = (scope: string, storage: Storage) => String(readRevision(scope, storage) ?? "never synced");
+
+export function markReset(localScope: string, storage: Storage = localStorage): void {
+  try {
+    storage.setItem(RESET_KEY_PREFIX + localScope, resetStamp(localScope, storage));
+  } catch {
+    // Storage full or blocked: the reset still goes ahead, just without this note.
+  }
+}
+
+/** The save is still there after all. */
+export function clearReset(localScope: string, storage: Storage = localStorage): void {
+  try {
+    storage.removeItem(RESET_KEY_PREFIX + localScope);
+  } catch {
+    // It couldn't be written either.
+  }
+}
+
+/** Whether this local copy was reset and nothing has been synced since. */
+export function resetStands(localScope: string, storage: Storage = localStorage): boolean {
+  return storage.getItem(RESET_KEY_PREFIX + localScope) === resetStamp(localScope, storage);
+}
+
 /** This world's legacy timestamp cursor (the `updatedAt` last synced under the old scheme), or undefined. */
 function readLegacyTimestamp(cloudWorldId: string, storage: Storage = localStorage): string | undefined {
   try {

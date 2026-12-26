@@ -1,11 +1,15 @@
-import { pullCloudSaveIfNewer } from "@/lib/game/cloudSaves";
+import { pullCloudSaveIfNewer, resetStands as resetStandsHere } from "@/lib/game/cloudSaves";
 import { type UnreadableReason, UnreadableSaveError } from "@/lib/game/save";
 import { worldSaves, type WorldSaveStore } from "@/lib/game/saveStore";
 
 /** Why a world can't be opened, and which copy of its save was the problem. */
 export type BlockedOpen = { reason: UnreadableReason; copy: "local" | "cloud" };
 
-type Deps = { store?: Pick<WorldSaveStore, "read" | "write" | "backup">; pull?: typeof pullCloudSaveIfNewer };
+type Deps = {
+  store?: Pick<WorldSaveStore, "read" | "write" | "backup">;
+  pull?: typeof pullCloudSaveIfNewer;
+  resetStands?: (localKey: string) => boolean;
+};
 
 /**
  * Settles which save a cloud-linked world opens with, before it opens.
@@ -25,14 +29,15 @@ export async function reconcileCloudSave(
   localKey: string,
   cloudId: string,
   askTakeCloud: () => Promise<boolean>,
-  { store = worldSaves, pull = pullCloudSaveIfNewer }: Deps = {}
+  { store = worldSaves, pull = pullCloudSaveIfNewer, resetStands = resetStandsHere }: Deps = {}
 ): Promise<BlockedOpen | undefined> {
   let copy: BlockedOpen["copy"] = "local"; // the one being read
   let hasLocalSave = false;
   try {
     // Whether a durable local save exists decides an ambiguous cursor: no cursor
-    // + a local save is an upgraded device to protect, not a fresh download.
-    hasLocalSave = (await store.read(localKey)) !== null;
+    // + a local save is an upgraded device to protect, not a fresh download. A
+    // world just reset counts as having one: the empty world is what they chose.
+    hasLocalSave = (await store.read(localKey)) !== null || resetStands(localKey);
     copy = "cloud";
     // The sync cursor belongs to this local copy, not to the cloud world: the
     // account cache (`cloud:<id>`) and a downloaded local world can both link one

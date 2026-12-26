@@ -196,6 +196,13 @@ state, and it shouldn't trust the row on the far side.
   the remote is adopted only when it advanced past this device's sync cursor,
   so a world you played offline keeps its newer local progress instead of being
   overwritten by an older cloud copy. Reuses GameShell's "Opening…" gate.
+  With no local save at all, the cloud's is adopted whatever the cursor says.
+- **Reset** — deletes the local save; the cloud keeps the old world until the new
+  one's first upload. So that reopening in between doesn't bring the old one back,
+  `markReset` (`cloudSaves.ts`) notes the reset with the cursor it happened at, and
+  a world with a standing note opens as if it had a local save: fresh, also
+  offline, unless another device has saved since. The first upload moves the
+  cursor, which ends the note.
 - **Save** — `lib/game/play/persistence.ts` mirrors each local autosave/quit up to the
   cloud when the world is `cloudId`-linked and the player is signed in
   (fire-and-forget so the fetch survives the unmount).
