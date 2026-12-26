@@ -187,6 +187,8 @@ export type SelfDelta = {
   xp?: number;
   effects?: SavedPlayer["effects"];
   isDead?: boolean;
+  /** The recipient's hardcore run is over: they spectate from here on. */
+  gameOver?: boolean;
   respawnSeconds?: number;
   gameMode?: string;
   sleeping?: boolean;

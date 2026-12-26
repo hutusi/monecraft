@@ -532,3 +532,52 @@ describe("catching up after a dropped frame", () => {
     expect(alice.here.velocity.y).toBe(5);
   });
 });
+
+describe("the end of a game online", () => {
+  type Inside = { damageEnvironmental(player: unknown, amount: number): void; removeMobAt(index: number): void };
+  const inside = () => online.room.engine as unknown as Inside;
+  /** Losing the cursor pauses the game, unless a screen explains why it went. */
+  const pausesNow = (player: OnlinePlayer) => {
+    player.session.dispatch({ type: "pause" });
+    const { state } = player.session.engine;
+    const { paused } = state;
+    state.paused = false;
+    return paused;
+  };
+
+  test("beating the boss is everyone's victory, and each closes their own screen", async () => {
+    online = await openOnlineRoom();
+    const alice = await online.join("alice", "owner");
+    const bob = await online.join("bob");
+    const { state } = online.room.engine;
+    pushMob(state, "boss", true, 40, 60, 40, () => 0.5);
+    state.mobs.at(-1)!.lastHitByPlayer = "alice";
+    inside().removeMobAt(state.mobs.length - 1);
+    await online.exchange();
+    for (const player of [alice, bob]) {
+      expect(screenOf(player).victory).toBe(true);
+      expect(pausesNow(player)).toBe(false);
+    }
+    alice.session.dispatch({ type: "dismissVictory" });
+    await online.exchange();
+    expect([screenOf(alice).victory, screenOf(bob).victory]).toEqual([false, true]);
+    expect(pausesNow(alice)).toBe(true);
+  });
+
+  test("dying in a hardcore world is game over for that player, also after rejoining", async () => {
+    online = await openOnlineRoom({ hardcore: true });
+    const alice = await online.join("alice", "owner");
+    const bob = await online.join("bob");
+    await online.exchange();
+    press(alice); // their inventory is open when it happens
+    inside().damageEnvironmental(alice.there, 99);
+    await online.exchange();
+    expect(screenOf(alice)).toMatchObject({ gameOver: true, gameMode: "spectator", inventoryOpen: false });
+    expect(pausesNow(alice)).toBe(false);
+    expect(screenOf(bob)).toMatchObject({ gameOver: false, gameMode: "survival" });
+
+    const again = await online.join("alice", "owner");
+    await online.exchange();
+    expect(screenOf(again).gameOver).toBe(true);
+  });
+});

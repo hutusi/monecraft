@@ -93,6 +93,9 @@ in between would be in neither.)
   and prune by absence; one trailing empty `prj` clears the last one), the day
   clock every second, and `self`: the private, server-authoritative delta of
   YOUR state (inventory/hearts/hunger/xp/effects/…), sent only on change.
+  `gameOver` is in it, so the end of a hardcore run also shows after a rejoin.
+  The boss's victory screen isn't: the client puts it up on `bossDefeated`, and
+  `dismissVictory` stays local, so each player closes their own.
 - `mobsKeyframe` every 5s (drift correction), `playerJoined`/`playerLeft`,
   `container` (what is in the recipient's open chest, see **Panels**), `chat`, `pong`, `forcePose`.
 

@@ -122,10 +122,10 @@ export type OnlineRoom = {
   close(): void;
 };
 
-export async function openOnlineRoom(worldId = "w1"): Promise<OnlineRoom> {
+export async function openOnlineRoom({ worldId = "w1", hardcore = false } = {}): Promise<OnlineRoom> {
   const persistence = createMemoryPersistence();
   const boot = async () => {
-    const booted = new Room((await persistence.loadWorld(worldId))!, persistence, () => 0, { worldSize: SMALL_WORLD });
+    const booted = new Room({ ...(await persistence.loadWorld(worldId))!, hardcore }, persistence, () => 0, { worldSize: SMALL_WORLD });
     booted.engine.state.mobs = []; // with no land they would all start on top of the players; a test adds the ones it needs
     return booted;
   };

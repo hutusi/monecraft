@@ -302,7 +302,7 @@ export default function GameShell() {
             onQuitToWorlds={() => setScreen(backToWorlds)}
             onDeleteWorld={() => {
               // Hardcore game-over: actually delete the shared world on the server
-              // (owner-gated; a member just leaves), then return to the list.
+              // (only its owner is offered this), then return to the list.
               void deleteOnlineWorld(screen.world.id);
               setScreen(backToWorlds);
             }}

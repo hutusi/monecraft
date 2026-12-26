@@ -4,7 +4,7 @@ import userEvent from "@testing-library/user-event";
 import GameOverScreen from "@/components/game/GameOverScreen";
 
 function renderScreen(overrides: Partial<Parameters<typeof GameOverScreen>[0]> = {}) {
-  const props = { show: true, onQuitToWorlds: mock(), onDeleteWorld: mock(), ...overrides };
+  const props = { show: true, shared: false, onQuitToWorlds: mock(), onDeleteWorld: mock(), ...overrides };
   render(<GameOverScreen {...props} />);
   return props;
 }
@@ -29,6 +29,13 @@ describe("GameOverScreen", () => {
     expect(props.onDeleteWorld).not.toHaveBeenCalled();
     await user.click(screen.getByRole("button", { name: "Confirm Delete" }));
     expect(props.onDeleteWorld).toHaveBeenCalledTimes(1);
+  });
+
+  test("in a shared world it speaks of your run, and only who may delete the world is offered to", () => {
+    renderScreen({ shared: true, onDeleteWorld: null });
+    expect(screen.getByText(/Your run in this hardcore world is over/)).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Delete World" })).toBeNull();
+    expect(screen.getByRole("button", { name: "Back to Worlds" })).toBeTruthy();
   });
 
   test("Spectate World minimizes to a badge that re-opens the menu", async () => {

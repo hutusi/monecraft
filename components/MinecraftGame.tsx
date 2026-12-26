@@ -238,12 +238,17 @@ export default function MinecraftGame({ world, profile, initialSave, online, onQ
 
       <GameOverScreen
         show={gameOver}
+        shared={online !== undefined}
         onQuitToWorlds={onQuitToWorlds}
-        onDeleteWorld={() => {
-          // The shell deletes the world; the teardown save must not recreate it.
-          saves.hold();
-          onDeleteWorld();
-        }}
+        onDeleteWorld={
+          online?.role === "member"
+            ? null
+            : () => {
+                // The shell deletes the world; the teardown save must not recreate it.
+                saves.hold();
+                onDeleteWorld();
+              }
+        }
       />
 
       <SleepOverlay sleeping={sleeping} />

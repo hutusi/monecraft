@@ -105,6 +105,13 @@ const SELF_FIELDS: { [K in SelfKey]-?: SelfField<Exclude<SelfDelta[K], undefined
       self.isDead = isDead;
     }
   },
+  gameOver: {
+    read: (player) => player.gameOver,
+    apply: (self, gameOver) => {
+      if (gameOver && !self.gameOver) closePanels(self);
+      self.gameOver = gameOver;
+    }
+  },
   respawnSeconds: {
     read: (player) => Math.ceil(player.respawnTimer),
     apply: (self, seconds) => {

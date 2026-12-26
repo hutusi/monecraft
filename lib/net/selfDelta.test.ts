@@ -33,6 +33,7 @@ describe("the self delta", () => {
     there.oxygen = 5;
     there.xp = 42;
     there.isDead = true;
+    there.gameOver = true;
     there.respawnTimer = 3;
     there.gameMode = "adventure";
     there.sleeping = true;
@@ -54,6 +55,7 @@ describe("the self delta", () => {
       "oxygen",
       "xp",
       "isDead",
+      "gameOver",
       "respawnTimer",
       "gameMode",
       "sleeping",
