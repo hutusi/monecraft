@@ -105,7 +105,10 @@ position (`tickVehicles` drives it from their input intents), so the pose
 stream is rejected without a `forcePose` correction, and the `SelfDelta`
 carries `mountedVehicleId` (on mount/dismount) plus the authoritative `x/y/z`
 (while mounted). The replica adopts that mount state and snaps to the position,
-skipping its own motion integration until it dismounts.
+skipping its own motion integration until it dismounts. A full `self` (after a
+world-sync) also carries a position; the replica takes it only if it was riding
+before the delta or is after it. On foot its own motion stands, and `forcePose`
+corrects a real mismatch.
 
 **Panels.** Using a chest, a station or a villager is decided on the server, so
 the server is what opens the panel: `self.panel` carries

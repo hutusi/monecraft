@@ -58,7 +58,7 @@ function createWire() {
 }
 
 /** One end of a socket whose other end is a room. */
-function socketInto(room: Room, claims: TicketClaims, later: (deliver: () => void) => void): WebSocket {
+function socketInto(room: Room, claims: TicketClaims, later: (deliver: () => void) => void, backlog: () => number): WebSocket {
   let readyState = 0;
   const socket = {
     binaryType: "blob",
@@ -91,7 +91,7 @@ function socketInto(room: Room, claims: TicketClaims, later: (deliver: () => voi
       readyState = 3;
       later(() => socket.onclose?.({ code, reason }));
     },
-    bufferedAmount: () => 0
+    bufferedAmount: backlog
   };
   later(() => {
     readyState = 1;
@@ -107,6 +107,8 @@ export type OnlinePlayer = {
   readonly here: PlayerState;
   /** The same player as the server has them. */
   readonly there: PlayerState;
+  /** Set it, and the server finds this player's line too full to send them its ticks. */
+  lineFull: boolean;
 };
 
 export type OnlineRoom = {
@@ -143,12 +145,13 @@ export async function openOnlineRoom(worldId = "w1"): Promise<OnlineRoom> {
       return room;
     },
     async join(id, role = "member") {
+      const line = { full: false };
       const session = await connectNetworkSession(
         "ws://room",
         "ticket",
         {},
         {
-          makeSocket: () => socketInto(room, claimsFor(id, worldId, role), later),
+          makeSocket: () => socketInto(room, claimsFor(id, worldId, role), later, () => (line.full ? 2 * 1024 * 1024 : 0)),
           reconnect: async () => ({ url: "ws://room", ticket: "ticket" }),
           worldSize: SMALL_WORLD
         }
@@ -162,6 +165,12 @@ export async function openOnlineRoom(worldId = "w1"): Promise<OnlineRoom> {
         },
         get there() {
           return room.engine.state.players.get(id)!;
+        },
+        get lineFull() {
+          return line.full;
+        },
+        set lineFull(full) {
+          line.full = full;
         }
       };
       players.push(player);

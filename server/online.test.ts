@@ -493,3 +493,22 @@ describe("a server restart", () => {
     expect(views[1]).toBeLessThan(5000);
   });
 });
+
+describe("catching up after a dropped frame", () => {
+  test("a jump goes on where it was", async () => {
+    online = await openOnlineRoom();
+    const alice = await online.join("alice", "owner");
+    await online.exchange();
+    alice.here.position.x += 0.3; // a step the server hasn't heard of yet
+    alice.here.velocity.y = 5;
+    const { x, y } = alice.here.position;
+    alice.lineFull = true;
+    await online.exchange();
+    alice.there.xp = 7;
+    alice.lineFull = false;
+    await online.exchange(2);
+    expect(alice.here.xp).toBe(7); // they did catch up
+    expect(alice.here.position).toMatchObject({ x, y });
+    expect(alice.here.velocity.y).toBe(5);
+  });
+});

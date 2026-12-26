@@ -205,12 +205,16 @@ export function buildSelfDelta(player: PlayerState, sent: SentSelf): SelfDelta |
 
 /** Takes a delta into the client's own copy of its player. */
 export function applySelfDelta(self: PlayerState, delta: SelfDelta): void {
+  const wasRiding = self.mountedVehicleId !== null;
   for (const [key, field] of ENTRIES) {
     if (delta[key] !== undefined) field.apply(self, delta[key]);
   }
-  // Only a rider's delta has a position. The replica skips its own motion while
-  // mounted, so the vehicle, not prediction, drives the camera.
-  if (delta.x !== undefined && delta.y !== undefined && delta.z !== undefined) {
+  // The replica skips its own motion while mounted, so the vehicle, not
+  // prediction, drives the camera, up to and including the tick they get off.
+  // A full restatement carries a position too, but on foot it is only where the
+  // server last heard they were: taking it would stop a jump in mid-air.
+  const riding = wasRiding || self.mountedVehicleId !== null;
+  if (riding && delta.x !== undefined && delta.y !== undefined && delta.z !== undefined) {
     self.position.set(delta.x, delta.y, delta.z);
     self.velocity.set(0, 0, 0);
   }

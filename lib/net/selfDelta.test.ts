@@ -116,6 +116,26 @@ describe("the self delta", () => {
     expect(tick()).toBeNull();
   });
 
+  test("on foot, being told everything again moves nobody", () => {
+    tick();
+    here.position.set(8.3, 61, 8);
+    here.velocity.y = 5;
+    sent.clear();
+    tick();
+    expect(here.position).toMatchObject({ x: 8.3, y: 61, z: 8 });
+    expect(here.velocity.y).toBe(5);
+  });
+
+  test("a rider who got off in a lost frame still lands where the server put them", () => {
+    there.mountedVehicleId = 3;
+    tick();
+    there.mountedVehicleId = null;
+    there.position.x = 9;
+    sent.clear();
+    tick();
+    expect(here).toMatchObject({ mountedVehicleId: null, position: { x: 9 } });
+  });
+
   test("a game mode this client doesn't know is ignored", () => {
     applySelfDelta(here, { gameMode: "a_mode_from_the_future" });
     expect(here.gameMode).toBe("survival");
