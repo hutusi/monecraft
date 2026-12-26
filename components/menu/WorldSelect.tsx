@@ -6,7 +6,7 @@ import { GAME_MODE_PRESETS, type GameMode } from "@/lib/game/gameModes";
 import { DIFFICULTY_PRESETS, type Difficulty } from "@/lib/game/difficulties";
 import { createWorld, deleteWorld, linkWorldCloud, MAX_WORLD_NAME, renameWorld, WORLD_TYPE_PRESETS, worldsForProfile, type WorldMeta } from "@/lib/game/worlds";
 import { worldSaves } from "@/lib/game/saveStore";
-import { pushSave } from "@/lib/game/cloudSaves";
+import { cloudSaves } from "@/lib/game/cloudSaves";
 import type { WorldType } from "@/lib/world";
 import { createOnlineWorld, listOnlineWorlds, type OnlineWorld } from "@/lib/online/onlineClient";
 
@@ -104,7 +104,7 @@ export default function WorldSelect({ profile, onPlay, onDownloadCloud, cloudEna
         });
         // A world with no local save yet has nothing to push — link it now and let
         // the first play autosave upload the blob.
-        const pushed = cloud && save ? await pushSave(cloud.id, world.id, save) : "saved";
+        const pushed = cloud && save ? await cloudSaves.push(cloud.id, world.id, save) : "saved";
         if (cloud && pushed === "saved") {
           linkWorldCloud(world.id, cloud.id);
           refreshCloud();

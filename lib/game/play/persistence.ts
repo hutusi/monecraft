@@ -1,5 +1,4 @@
-import { createCloudPushQueue, type CloudPushQueue } from "@/lib/game/cloudPushQueue";
-import { currentLife, markReset, pushSave } from "@/lib/game/cloudSaves";
+import { cloudSaves, type CloudSaves } from "@/lib/game/cloudSaves";
 import type { GameEngine } from "@/lib/game/engine/GameEngine";
 import { worldSaves, type WorldSaveStore } from "@/lib/game/saveStore";
 import type { SaveData } from "@/lib/game/types";
@@ -54,18 +53,13 @@ export function createWorldPersistence(deps: {
   /** Boot the game again from whatever is on disk now. */
   remount: () => void;
   store?: Pick<WorldSaveStore, "read" | "write" | "remove" | "flushWrite">;
-  push?: typeof pushSave;
-  /** Where a reset is noted, so that the account's copy doesn't undo it. `mark` returns how to take it back. */
-  resets?: { life(localKey: string): number; mark(localKey: string): () => void };
+  cloud?: Pick<CloudSaves, "stamp" | "upload" | "markReset">;
 }): WorldPersistence {
-  const { worldId, cloudId, serverOwned, say, remount, store = worldSaves, push = pushSave, resets = { life: currentLife, mark: markReset } } = deps;
+  const { worldId, cloudId, serverOwned, say, remount, store = worldSaves, cloud = cloudSaves } = deps;
   let held = false;
   let handover: Handover | null = null;
   /** Latches once another device wins a write: from then on we'd only be overwriting theirs. */
   let cloudConflict = false;
-  /** The life of this world the game was started in. What it uploads belongs to that one, even after a reset. */
-  const life = cloudId ? resets.life(worldId) : 0;
-  let uploads: CloudPushQueue | null = null;
 
   const mayWrite = () => !serverOwned && !held && !handover;
   /**
@@ -90,27 +84,26 @@ export function createWorldPersistence(deps: {
     );
   };
 
-  /** `warn`: tell the player if another device has taken over. The next open pulls that device's save. */
-  const upload = (data: SaveData, warn: boolean) => {
-    if (!cloudId) return;
-    uploads ??= createCloudPushQueue({
-      // The sync cursor belongs to this local copy, not to the cloud world:
-      // two local copies of one cloud world sync independently.
-      push: (save) => push(cloudId, worldId, save, { life }),
+  /** Every write of a linked world goes through here first, or the account's save couldn't be told from an older one. */
+  const stamped = (data: SaveData) => (cloudId ? cloud.stamp(worldId, data) : data);
+
+  /** `notify`: tell the player if another device has taken over. The next open pulls that device's save. */
+  const upload = (data: SaveData, notify: boolean) => {
+    if (!cloudId || cloudConflict) return;
+    cloud.upload(cloudId, worldId, data, {
+      notify,
       onConflict: (shouldWarn) => {
         cloudConflict = true;
         if (shouldWarn) say("This world changed on another device — your changes here won't sync. Reopen to catch up.");
-      },
-      stopped: () => cloudConflict
+      }
     });
-    uploads.enqueue(data, warn);
   };
 
   const write = (engine: SaveSource, quiet: boolean) => {
     if (!mayWrite()) return;
     let data: SaveData;
     try {
-      data = engine.serialize();
+      data = stamped(engine.serialize());
     } catch {
       if (!quiet) say("Save failed");
       return;
@@ -129,7 +122,7 @@ export function createWorldPersistence(deps: {
     saveQuietly: (engine) => write(engine, true),
     flush(engine) {
       if (!mayWrite()) return;
-      const data = engine.serialize();
+      const data = stamped(engine.serialize());
       store.flushWrite(worldId, data);
       upload(data, true);
     },
@@ -137,7 +130,7 @@ export function createWorldPersistence(deps: {
       if (serverOwned || handover) return;
       handover = { looking: false }; // before the write, or a flush in between puts the pre-travel state back
       // No upload: the next autosave pushes both dimensions' sections together.
-      whenSettled(handover, store.write(worldId, engine.serializeForTravel(target, anchor)), () => ({ remountIn: 60 }), "Travel failed — save error");
+      whenSettled(handover, store.write(worldId, stamped(engine.serializeForTravel(target, anchor))), () => ({ remountIn: 60 }), "Travel failed — save error");
     },
     load() {
       if (handover) return;
@@ -157,7 +150,7 @@ export function createWorldPersistence(deps: {
       if (handover) return;
       say("Resetting...", null);
       handover = { looking: false }; // before the delete, or an autosave during it brings the save back
-      const takeBack = cloudId ? resets.mark(worldId) : null; // before the delete: the tab may close as soon as that is through
+      const takeBack = cloudId ? cloud.markReset(worldId) : null; // before the delete: the tab may close as soon as that is through
       const removed = store.remove(worldId);
       if (takeBack) removed.catch(takeBack); // the save is still there, whether or not the game is still open by then
       whenSettled(handover, removed, () => ({ remountIn: 500 }), "Reset failed");

@@ -10,6 +10,7 @@ const settle = () => Bun.sleep(0);
 function harness(opts: { cloudId?: string; serverOwned?: boolean; pushes?: PushResult[] } = {}) {
   const log: string[] = [];
   let live = 1;
+  let stamps = 0;
   let failing = false;
   const outcome = async () => {
     if (failing) throw new Error("disk trouble");
@@ -41,16 +42,18 @@ function harness(opts: { cloudId?: string; serverOwned?: boolean; pushes?: PushR
         disk.save = data;
       }
     },
-    resets: {
-      life: () => 0,
-      mark(id) {
+    cloud: {
+      stamp: (localKey, data) => ({ ...data, origin: { copy: localKey, branch: 0, number: (stamps += 1) } }),
+      upload(cloudId, localKey, data, { notify, onConflict }) {
+        log.push(`push ${cloudId} from ${localKey} ${data.seed}`);
+        const disk = log.filter((line) => /^(write|flush)/.test(line)).at(-1);
+        expect([data.origin?.number, disk?.endsWith(` ${data.seed}`)]).toEqual([stamps, true]); // the very save the disk got
+        if (opts.pushes?.shift() === "conflict") onConflict(notify);
+      },
+      markReset(id) {
         log.push(`mark ${id} reset`);
         return () => log.push(`unmark ${id}`);
       }
-    },
-    push: async (cloudId, localId, data) => {
-      log.push(`push ${cloudId} from ${localId} ${data.seed}`);
-      return opts.pushes?.shift() ?? "saved";
     }
   });
   const engine = {
@@ -104,6 +107,22 @@ describe("saving", () => {
     persistence.save(engine);
     await settle();
     expect(log).toEqual(["say Save failed"]);
+  });
+
+  // Or the account's save couldn't be told from an older or a newer one.
+  test("every save of a cloud-linked world is stamped, and only of those", async () => {
+    const stamps: Array<number | undefined> = [];
+    for (const cloudId of ["c1", undefined]) {
+      const { persistence, engine, disk } = harness({ cloudId });
+      const writes = [() => persistence.save(engine), () => persistence.flush(engine), () => persistence.travel(engine, ...HOME)];
+      for (const write of writes) {
+        write();
+        await settle();
+        stamps.push(disk.save?.origin?.number);
+      }
+      persistence.close(engine);
+    }
+    expect(stamps).toEqual([1, 2, 3, undefined, undefined, undefined]);
   });
 
   test("a cloud-linked world goes up with every save", async () => {

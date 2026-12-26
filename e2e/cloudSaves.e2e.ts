@@ -136,8 +136,8 @@ test("a single-player world uploads to the cloud and downloads onto a fresh devi
 /**
  * The account has stored the old world's last upload, but the browser hasn't
  * heard so yet: to the open that follows the reset, the account looks ahead.
- * What tells it apart from another device's save is its content, so this also
- * proves that the real server hands back the very bytes it was sent.
+ * What tells it apart from another device's save is its stamp (SaveData.origin),
+ * which has to come back from the real server and out of the real IndexedDB.
  */
 test("a world reset while its last upload is unanswered stays reset", async ({ browser }) => {
   test.setTimeout(180000);
@@ -161,7 +161,7 @@ test("a world reset while its last upload is unanswered stays reset", async ({ b
       const response = await route.fetch();
       stored.push(response.status());
       if (stored.length === 1) await answerable;
-      await route.fulfill({ response });
+      await route.fulfill({ response }).catch(() => {}); // the page has stopped waiting for that one
     });
 
     await page.getByText("Roamer").click();
@@ -184,12 +184,13 @@ test("a world reset while its last upload is unanswered stays reset", async ({ b
     await waitForGame(page);
     expect(await blockAt(page, marker), "the old world didn't come back").toBe(0);
 
-    // The answer comes after all, and the new world goes up on top of the old one.
-    answer();
+    // Having seen the old world there, the new one goes up on top of it, although
+    // that upload still hasn't been answered.
     await page.keyboard.press("Escape");
     await page.getByRole("button", { name: "Save & Quit to Worlds" }).click();
     await expect.poll(() => stored.length, { timeout: 15000 }).toBeGreaterThan(1);
     expect(new Set(stored)).toEqual(new Set([200])); // a refusal would mean the device took itself for another
+    answer();
     await page.getByText("Roamer").click();
     await waitForGame(page);
     expect(await blockAt(page, marker)).toBe(0);

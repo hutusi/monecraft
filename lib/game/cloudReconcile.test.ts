@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test";
-import type { LocalCopy, PullDecision } from "@/lib/game/cloudSaves";
+import type { LocalSave } from "@/lib/game/cloudCopy";
+import type { PullDecision } from "@/lib/game/cloudSaves";
 import { UnreadableSaveError } from "@/lib/game/save";
 import type { SaveData } from "@/lib/game/types";
 import { reconcileCloudSave, replaceWithCloudCopy } from "./cloudReconcile";
@@ -10,6 +11,7 @@ const CLOUD = { seed: 2 } as SaveData;
 function harness(opts: { local: SaveData | null | Error; pull: "adopt" | "keep-local" | "conflict" | Error; writeFails?: boolean; reset?: boolean }) {
   const log: string[] = [];
   const commitCursor = () => log.push("cursor");
+  const name = (local: LocalSave) => (local === null ? "none" : local === "reset" ? "reset" : "saved");
   const deps = {
     store: {
       read: async () => {
@@ -22,14 +24,17 @@ function harness(opts: { local: SaveData | null | Error; pull: "adopt" | "keep-l
       },
       backup: async (key: string) => void log.push(`backup ${key}`)
     },
-    pull: async (cloudId: string, scope: string, local: LocalCopy): Promise<PullDecision> => {
-      log.push(`pull ${cloudId} for ${scope}, local: ${local}`);
-      if (opts.pull instanceof Error) throw opts.pull;
-      if (opts.pull === "adopt") return { kind: "adopt", save: CLOUD, commitCursor };
-      if (opts.pull === "conflict") return { kind: "conflict", cloudSave: CLOUD, commitCursor };
-      return { kind: "keep-local" };
-    },
-    resetStands: () => opts.reset ?? false
+    cloud: {
+      pull: async (cloudId: string, localKey: string, local: LocalSave): Promise<PullDecision> => {
+        log.push(`pull ${cloudId} for ${localKey}, local: ${name(local)}`);
+        if (opts.pull instanceof Error) throw opts.pull;
+        if (opts.pull === "adopt") return { kind: "adopt", save: CLOUD, commitCursor };
+        if (opts.pull === "conflict") return { kind: "conflict", cloudSave: CLOUD, commitCursor: (tookCloud) => log.push(`cursor, took cloud: ${tookCloud}`) };
+        return { kind: "keep-local" };
+      },
+      continueFrom: (localKey: string, local: LocalSave) => void log.push(`continue ${localKey} from ${name(local)}`),
+      resetStands: () => opts.reset ?? false
+    }
   };
   const open = (takeCloud = false) =>
     reconcileCloudSave(
@@ -60,16 +65,16 @@ describe("opening a cloud-linked world", () => {
   test("our own newer save is left alone", async () => {
     const { log, open } = harness({ local: LOCAL, pull: "keep-local" });
     expect(await open()).toBeUndefined();
-    expect(log).toEqual(["pull c1 for w1, local: saved"]);
+    expect(log).toEqual(["pull c1 for w1, local: saved", "continue w1 from saved"]);
   });
 
   test("when nobody can tell, the player's answer decides and the cursor follows", async () => {
     const kept = harness({ local: LOCAL, pull: "conflict" });
     await kept.open(false);
-    expect(kept.log.slice(1)).toEqual(["ask", "cursor"]);
+    expect(kept.log.slice(1)).toEqual(["ask", "cursor, took cloud: false"]);
     const taken = harness({ local: LOCAL, pull: "conflict" });
     await taken.open(true);
-    expect(taken.log.slice(1)).toEqual(["ask", "write w1 2", "cursor"]);
+    expect(taken.log.slice(1)).toEqual(["ask", "write w1 2", "cursor, took cloud: true"]);
   });
 
   test("with a local save, an unreachable cloud doesn't stand in the way", async () => {
@@ -87,7 +92,7 @@ describe("opening a cloud-linked world", () => {
   test("a world that was just reset isn't missing its save", async () => {
     const { log, open } = harness({ local: null, reset: true, pull: "keep-local" });
     expect(await open()).toBeUndefined();
-    expect(log).toEqual(["pull c1 for w1, local: reset"]);
+    expect(log).toEqual(["pull c1 for w1, local: reset", "continue w1 from reset"]);
     const offline = harness({ local: null, reset: true, pull: new UnreadableSaveError("unavailable") });
     expect(await offline.open()).toBeUndefined();
   });

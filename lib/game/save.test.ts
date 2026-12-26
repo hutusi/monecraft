@@ -1009,6 +1009,21 @@ describe("parseSave on decoded objects", () => {
   });
 });
 
+describe("the cloud sync stamp (additive, no save bump)", () => {
+  const parsed = (origin: unknown) => parseSave({ ...sampleSave(), origin })?.origin;
+
+  test("survives a round-trip", () => {
+    const origin = { copy: "abc", branch: 3, number: 7 };
+    expect(parsed(origin)).toEqual(origin);
+  });
+
+  // Half a stamp would put saves in the wrong order; without one the player is asked.
+  test("counts as missing unless it is whole", () => {
+    const damaged = [undefined, null, "abc", { copy: "abc" }, { copy: "abc", branch: 3 }, { branch: 3, number: 7 }, { copy: "abc", branch: 3, number: 7.5 }];
+    expect(damaged.map(parsed)).toEqual(damaged.map(() => undefined));
+  });
+});
+
 describe("readSaveValue / readStoredSave", () => {
   const current = { version: 18, seed: 7, changes: [], players: [] };
 
