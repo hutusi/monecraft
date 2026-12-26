@@ -3,6 +3,7 @@ import { BlockId } from "@/lib/world";
 import { CHEST_SLOTS, EYE_HEIGHT, MAX_OXYGEN } from "@/lib/game/config";
 import { CONTAINER_SLOT_BASE } from "@/lib/game/engine/commands";
 import { EVENT_SCOPE } from "@/lib/game/engine/eventScope";
+import { startRaid } from "@/lib/game/engine/systems/raid";
 import { pushMob } from "@/lib/game/engine/systems/spawnDirector";
 import { restoreVehicle } from "@/lib/game/engine/systems/vehicles";
 import { ARMOR_SLOTS, createEmptySlot, createSlot, ITEM_DEFS } from "@/lib/game/items";
@@ -318,6 +319,31 @@ describe("whose event it is", () => {
   });
 
   // Filtering goes by the player id, so a personal event without one would still reach everyone.
+  test("the sound of earning XP is only for whoever earned it", async () => {
+    online = await openOnlineRoom();
+    const alice = await online.join("alice", "owner");
+    const bob = await online.join("bob");
+    const { state } = online.room.engine;
+    const heard = () => [alice, bob].map((player) => drainEvents(player).filter((event) => event.type === "xpGained").length);
+    await online.exchange();
+    heard();
+
+    // Alice hit it, but it dies later, of something else.
+    pushMob(state, "zombie", true, 40, 60, 40, () => 0.5);
+    state.mobs.at(-1)!.lastHitByPlayer = "alice";
+    (online.room.engine as unknown as { removeMobAt(index: number): void }).removeMobAt(state.mobs.length - 1);
+    await online.exchange();
+    expect(heard()).toEqual([1, 0]);
+
+    // Everyone is rewarded for a raid, and hears it once.
+    pushMob(state, "villager", false, 40, 60, 40, () => 0.5);
+    expect(startRaid(state, 40, 40)).toBe(true);
+    state.raid!.wavesSpawned = state.raid!.totalWaves;
+    await online.exchange();
+    expect(state.raid).toBeNull();
+    expect(heard()).toEqual([1, 1]);
+  });
+
   test("every personal event of a busy minute names its player", async () => {
     online = await openOnlineRoom();
     const alice = await online.join("alice", "owner");

@@ -31,6 +31,7 @@ All notable changes to this project are documented in this file.
 - **Resetting a cloud-synced world sticks**: leaving within a moment of the reset brought the old world back from your account the next time you opened it, or kept it from opening at all while you were offline.
 - **Friends keep moving after the server restarts**: when an online world came back from an update, a friend who had reconnected before you could stand frozen on your screen until you left and rejoined.
 - **Catching up doesn't trip you**: after a brief slowdown online, a jump could stop in mid-air and you were set back a step.
+- **Your friends' XP is silent**: online, you heard the XP sound when a mob a friend had hit died of something else, and once per player when a raid was won.
 - **A chest that opens during a slowdown frees the cursor**: you could be left in front of an open chest online with no cursor until you pressed `Esc`.
 - **A brief slowdown leaves nothing behind**: a raft placed while your connection was backed up stayed invisible, and an arrow that landed meanwhile stayed on screen.
 - **Load always goes back to your last save**: an autosave landing at the same moment could replace that save first, and Load then changed nothing.
