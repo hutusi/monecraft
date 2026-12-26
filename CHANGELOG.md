@@ -28,6 +28,7 @@ All notable changes to this project are documented in this file.
 - **The breath bar works in online worlds**: it never appeared, so you drowned without warning.
 - **Someone joining can't hide a raft from the others**: a raft placed in the same instant a friend joined stayed invisible to everyone else until it moved.
 - **Victory and Game Over screens in online worlds**: beating the boss or dying in a hardcore world freed the cursor and opened the pause menu with no explanation. Now everyone there sees the victory screen, and a player whose hardcore run ends gets the Game Over screen, also when they come back later. While others play on, it says so, and only the owner is offered to delete the world.
+- **You can spectate a finished hardcore world on a phone or tablet**: after "Spectate World" the touch controls stayed hidden, so you couldn't look around or move.
 - **Resetting a cloud-synced world sticks**: leaving within a moment of the reset brought the old world back from your account the next time you opened it, or kept it from opening at all while you were offline. An upload of the old world that was still under way no longer undoes the reset either.
 - **Friends keep moving after the server restarts**: when an online world came back from an update, a friend who had reconnected before you could stand frozen on your screen until you left and rejoined.
 - **Catching up doesn't trip you**: after a brief slowdown online, a jump could stop in mid-air and you were set back a step.

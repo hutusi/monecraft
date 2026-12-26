@@ -1,11 +1,16 @@
 import { describe, expect, mock, test } from "bun:test";
+import { useState } from "react";
 import { render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import GameOverScreen from "@/components/game/GameOverScreen";
 
 function renderScreen(overrides: Partial<Parameters<typeof GameOverScreen>[0]> = {}) {
   const props = { show: true, shared: false, onQuitToWorlds: mock(), onDeleteWorld: mock(), ...overrides };
-  render(<GameOverScreen {...props} />);
+  function Page() {
+    const [minimized, setMinimized] = useState(false);
+    return <GameOverScreen minimized={minimized} onMinimize={setMinimized} {...props} />;
+  }
+  render(<Page />);
   return props;
 }
 

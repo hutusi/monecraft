@@ -211,3 +211,38 @@ test("the Options toggle hot-swaps the controller without leaving the world", as
   await page.waitForFunction(() => window.__monecraft!.input.pointerLocked);
   await expect(page.getByTestId("touch-joystick")).toBeVisible();
 });
+
+test("after a hardcore death, Spectate World gives the controls back", async ({ gamePage: page }) => {
+  await calmDaytime(page);
+  await tapToPlay(page);
+  await page.evaluate(() => {
+    const engine = window.__monecraft!.engine as unknown as {
+      state: { hardcore: boolean; player: unknown };
+      damageEnvironmental(player: unknown, amount: number): void;
+    };
+    engine.state.hardcore = true;
+    engine.damageEnvironmental(engine.state.player, 99);
+  });
+  const lookpad = page.getByTestId("touch-lookpad");
+  await expect(page.getByRole("button", { name: "Spectate World" })).toBeVisible();
+  await expect(lookpad).toBeHidden(); // nothing to steer behind the menu
+
+  await page.getByRole("button", { name: "Spectate World" }).click();
+  await tapToPlay(page);
+  const before = await playerPosition(page);
+  await page.evaluate(() => {
+    const c = (window.__monecraft!.input as unknown as { controls: TouchControls }).controls;
+    c.joystickDown({ pointerId: 1, x: 0, y: 0 });
+    c.joystickMove({ pointerId: 1, x: 0, y: -70 });
+  });
+  await expect
+    .poll(async () => {
+      const now = await playerPosition(page);
+      return Math.hypot(now.x - before.x, now.z - before.z);
+    })
+    .toBeGreaterThan(0.5);
+
+  await page.getByRole("button", { name: "Open Game Over menu" }).click();
+  await expect(page.getByRole("button", { name: "Back to Worlds" })).toBeVisible();
+  await expect(lookpad).toBeHidden();
+});
