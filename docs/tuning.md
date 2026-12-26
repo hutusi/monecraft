@@ -526,8 +526,9 @@ tolerated before the auto-unstuck teleport fires.
 
 ## Multiplayer networking
 
-Server-side constants live in `server/room.ts` and `lib/net/protocol.ts` (not
-`config.ts` — they shape the wire and the room budget, not gameplay balance).
+Server-side constants live in `server/room.ts` unless noted, and in
+`lib/net/protocol.ts` (not `config.ts` — they shape the wire and the room
+budget, not gameplay balance).
 None affect single-player, and none are save-sensitive.
 
 - **`ROOM_CAPACITY`** (`8`, protocol.ts) — max players per world. The v1 co-op
@@ -542,7 +543,7 @@ None affect single-player, and none are save-sensitive.
   casual dial.
 - **Replication cadence** — `KEYFRAME_INTERVAL_TICKS` (`100` = 5 s, full mob
   keyframe / drift correction), mob delta frames at **10 Hz** (half tick rate)
-  with `MOB_DEADBAND_SQ` (`0.05²` — smaller = more mob updates, more bandwidth),
+  with `MOB_DEADBAND_SQ` (`0.05²`, `dimensionShard.ts` — smaller = more mob updates, more bandwidth),
   `DAY_INTERVAL_TICKS` (`20` = 1 s day-clock sync), `POSE_CHECKPOINT_TICKS`
   (`20` = 1 s replay-log pose anchors).
 - **Interpolation delay (adaptive)** — how far in the past remote entities

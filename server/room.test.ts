@@ -9,6 +9,7 @@ import type { MobState } from "@/lib/game/engine/state";
 import { createMemoryPersistence, parseSaveBlob } from "./persistence";
 import { MELEE_REWIND_MAX_TICKS } from "./mobHistory";
 import { pushMob } from "@/lib/game/engine/systems/spawnDirector";
+import { DimensionShard } from "./dimensionShard";
 import { Room, type ClientSink } from "./room";
 
 /**
@@ -72,6 +73,44 @@ async function makeRoom(worldId = "w1") {
   room.engine.state.mobs = room.engine.state.mobs.filter((mob) => !mob.hostile);
   return { room, persistence };
 }
+
+describe("a client that falls behind for a moment", () => {
+  test("still learns of a raft placed and an arrow gone while its positions were left out", async () => {
+    const { room } = await makeRoom();
+    const a = fakeSink();
+    let buffered = 0;
+    a.bufferedAmount = () => buffered;
+    await room.join(claimsFor("alice", "w1"), a);
+    const { state } = room.engine;
+    const roomTick = () => (room as unknown as { tick(dt: number): void }).tick(0.05);
+    state.projectiles.push({
+      id: 99,
+      position: new THREE.Vector3(5, 100, 5),
+      velocity: new THREE.Vector3(8, 0, 0),
+      yaw: 0
+    } as (typeof state.projectiles)[number]);
+    roomTick();
+    expect(a.messagesOf("tick").at(-1)?.prj).toHaveLength(1);
+
+    buffered = 512 * 1024; // past the point where positions are left out, short of missing whole frames
+    restoreVehicle(state, "raft", 10, 41, 12, 0);
+    state.projectiles.length = 0;
+    roomTick();
+    expect(a.messagesOf("tick").at(-1)?.vp).toBeUndefined();
+
+    buffered = 0;
+    roomTick();
+    expect(
+      a
+        .messagesOf("tick")
+        .at(-1)
+        ?.vp?.map((pose) => pose.id)
+    ).toEqual([state.vehicles[0].id]);
+    expect(a.messagesOf("tick").at(-1)?.prj).toEqual([]); // absence is what removes the arrow
+    roomTick();
+    expect(a.messagesOf("tick").at(-1)?.vp).toBeUndefined(); // once is enough
+  });
+});
 
 describe("room lifecycle", () => {
   test("join → welcome + gzipped world sync; a second join is announced to the first", async () => {
@@ -167,15 +206,13 @@ describe("room lifecycle", () => {
 
   test("block changes from a tick that fails half-way still reach everyone", async () => {
     const { room } = await makeRoom("w-halfway");
-    const inner = room as unknown as { guardedTick(dt: number, onFault: () => void): void; collectVehiclePoses(shard: unknown, force: boolean): unknown };
+    const inner = room as unknown as { guardedTick(dt: number, onFault: () => void): void };
     const sinks = [fakeSink(), fakeSink()];
     await room.join(claimsFor("alice", "w-halfway", "owner"), sinks[0]);
     await room.join(claimsFor("bob", "w-halfway"), sinks[1]);
-    const collect = inner.collectVehiclePoses.bind(room);
-    inner.collectVehiclePoses = () => {
-      inner.collectVehiclePoses = collect;
+    const collect = spyOn(DimensionShard.prototype as unknown as { movedVehicles(): unknown }, "movedVehicles").mockImplementationOnce(() => {
       throw new Error("after the changes were taken");
-    };
+    });
     const logged = spyOn(console, "error").mockImplementation(() => {});
     try {
       room.engine.state.blockChanges.set(10, 140, 10, 1);
@@ -184,6 +221,7 @@ describe("room lifecycle", () => {
       inner.guardedTick(0.05, () => {});
       for (const sink of sinks) expect(await missingChanges(sink, room.engine)).toEqual([]);
     } finally {
+      collect.mockRestore();
       logged.mockRestore();
     }
   });
@@ -875,7 +913,7 @@ describe("dimension shards (the nether online)", () => {
       };
     }
   >;
-  const shardsOf = (room: Room) => (room as unknown as { shards: ShardMap }).shards;
+  const shardsOf = (room: Room) => (room as unknown as { shards: { byDimension: ShardMap } }).shards.byDimension;
   const tickOf = (room: Room) => () => (room as unknown as { tick(dt: number): void }).tick(0.05);
 
   /** Walks a joined player into a lit overworld portal and dwells until the handoff fires. */
@@ -905,22 +943,22 @@ describe("dimension shards (the nether online)", () => {
       await room.join(claimsFor("bob", worldId), bob);
       room.engine.state.difficulty = "peaceful";
       room.engine.state.players.get("alice")!.xp = 4242;
-      const inner = room as unknown as { failedTicks: number; makeShard(dimension: string, engine: object): unknown };
-      const makeShard = inner.makeShard.bind(room);
+      const inner = room as unknown as { failedTicks: number; shards: { make(dimension: string, engine: object): unknown } };
+      const make = inner.shards.make.bind(inner.shards);
       let failures = 0;
       const fail = () => {
         failures += 1;
         throw new Error("no nether today");
       };
-      inner.makeShard = (dimension, engine) => {
-        inner.makeShard = makeShard; // once
+      inner.shards.make = (dimension, engine) => {
+        inner.shards.make = make; // once
         if (failing === "boot") return fail();
         const methods = engine as Record<string, unknown>;
         methods[failing] = () => {
           delete methods[failing]; // back to the real one
           fail();
         };
-        return makeShard(dimension, engine);
+        return make(dimension, engine);
       };
       const logged = spyOn(console, "error").mockImplementation(() => {});
       try {
@@ -1001,13 +1039,12 @@ describe("dimension shards (the nether online)", () => {
     const { room, persistence } = await makeRoom("w-nosync");
     const alice = fakeSink();
     await room.join(claimsFor("alice", "w-nosync", "owner"), alice);
-    const inner = room as unknown as { failedTicks: number; buildWorldSync(shard: unknown): WorldSync };
-    const build = inner.buildWorldSync.bind(room);
-    inner.buildWorldSync = () => {
-      inner.buildWorldSync = build;
+    const inner = room as unknown as { failedTicks: number };
+    const sync = spyOn(DimensionShard.prototype, "worldSync").mockImplementationOnce(() => {
       throw new Error("can't be packed");
-    };
+    });
     dwellThroughPortal(room, "alice", room.engine.ensureArrival({ x: 100, y: 40, z: 100 }), guardedTickOf(room));
+    sync.mockRestore();
     expect(alice.frames.at(-1)).toEqual({ kind: "close", code: 1011 });
     expect(inner.failedTicks).toBe(0);
     await room.persist();
@@ -1250,7 +1287,7 @@ describe("room persistence", () => {
     (room as unknown as { tickCount: number }).tickCount = 20 * 60 - 1;
   };
   const playerIn = (room: Room, id: string) =>
-    (room as unknown as { shards: Map<string, { engine: { state: { players: Map<string, { xp: number }> } } }> }).shards
+    (room as unknown as { shards: { byDimension: Map<string, { engine: { state: { players: Map<string, { xp: number }> } } }> } }).shards.byDimension
       .get("overworld")!
       .engine.state.players.get(id)!;
 
@@ -1326,11 +1363,11 @@ describe("room persistence", () => {
     persistence.storeWorld = () => new Promise<void>((resolve) => (release = resolve));
 
     const inFlight = room.persist();
-    (room as unknown as { dirtySinceStore: boolean }).dirtySinceStore = true; // an edit lands mid-write
+    (room as unknown as { saves: { dirty: boolean } }).saves.dirty = true; // an edit lands mid-write
     release();
     await inFlight;
 
-    expect((room as unknown as { dirtySinceStore: boolean }).dirtySinceStore).toBe(true);
+    expect((room as unknown as { saves: { dirty: boolean } }).saves.dirty).toBe(true);
   }, 120_000);
 
   // An occupied room persists every interval, so a DB outage must not spray
@@ -1355,7 +1392,7 @@ describe("room persistence", () => {
     }
 
     expect(unhandled).toBeNull(); // the rejection was handled, not leaked
-    expect((room as unknown as { dirtySinceStore: boolean }).dirtySinceStore).toBe(true); // re-marked for retry
+    expect((room as unknown as { saves: { dirty: boolean } }).saves.dirty).toBe(true); // re-marked for retry
   }, 120_000);
 
   // Terminal shutdown must QUIESCE before its final write — stop the ticker and

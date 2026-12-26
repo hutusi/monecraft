@@ -203,9 +203,9 @@ export async function createWorld(db: Db, userId: string, input: CreateWorldInpu
   // Seed must land inside int4 or the insert 500s. The client already clamps to
   // this range; an out-of-range value is a hand-rolled request.
   if (!Number.isFinite(input.seed) || input.seed < INT32_MIN || input.seed > INT32_MAX) return fail("invalid");
-  // The row's other columns are plain text/boolean with no DB-level enum, and
-  // server/room.ts casts them straight into GameEngine — so validate the enums
-  // here rather than let a bogus worldType/gameMode/difficulty reach worldgen.
+  // The row's other columns are plain text/boolean with no DB-level enum, and a
+  // room reads an unknown one as the default — so refuse it here rather than
+  // hand the player a different world from the one they asked for.
   // Reuse the guards the client already uses (lib/game/worlds.ts).
   if (input.worldType !== undefined && !isWorldType(input.worldType)) return fail("invalid");
   if (input.gameMode !== undefined && !isGameMode(input.gameMode)) return fail("invalid");

@@ -1,6 +1,8 @@
 import { describe, expect, test } from "bun:test";
+import { schema } from "@/db";
+import { closeTestDb, createTestDb } from "@/db/testDb";
 import type { SaveData } from "@/lib/game/types";
-import { createMemoryPersistence, MAX_DECOMPRESSED_SAVE_BYTES, parseSaveBlob } from "./persistence";
+import { createDrizzlePersistence, createMemoryPersistence, MAX_DECOMPRESSED_SAVE_BYTES, parseSaveBlob } from "./persistence";
 
 /**
  * The seam where stored bytes become engine state. Everything here is about
@@ -54,5 +56,23 @@ describe("loadWorld", () => {
     expect((await persistence.loadWorld("w"))!.save).toBeNull();
     persistence.blobs.set("w", gzip("damaged"));
     await expect(persistence.loadWorld("w")).rejects.toMatchObject({ reason: "corrupt" });
+  });
+
+  test("a world's row carries its type and difficulty; one the game doesn't know becomes the default", async () => {
+    const db = await createTestDb();
+    try {
+      await db.insert(schema.user).values({ id: "alice", name: "alice", email: "alice@example.com" });
+      const row = { ownerId: "alice", kind: "mp" as const, name: "W", seed: 7, worldgenVersion: 12 };
+      await db.insert(schema.worlds).values([
+        { ...row, id: "known", worldType: "islands", difficulty: "hard" },
+        { ...row, id: "unknown", worldType: "cheese", difficulty: "brutal" }
+      ]);
+      const persistence = createDrizzlePersistence(db as never);
+      expect(await persistence.loadWorld("known")).toMatchObject({ worldType: "islands", difficulty: "hard", save: null });
+      expect(await persistence.loadWorld("unknown")).toMatchObject({ worldType: "default", difficulty: "normal", save: null });
+      expect(await persistence.loadWorld("missing")).toBeNull();
+    } finally {
+      await closeTestDb(db);
+    }
   });
 });
