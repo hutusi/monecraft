@@ -2,25 +2,26 @@
 
 import { lazy, useCallback, useEffect, useRef, useState } from "react";
 import LoadingCover from "@/components/LoadingCover";
-import { loadGame, loadOnlineGame, preloadGame, whenIdle } from "@/components/gameBundle";
+import { loadGame, preloadGame, whenIdle } from "@/components/gameBundle";
+import { joinOnlineWorld } from "@/components/joinOnlineWorld";
+import { useAccount } from "@/components/useAccount";
 import { useSessionLifetime } from "@/components/useSessionLifetime";
-import WorldSaveGate, { type BlockedOpen } from "@/components/WorldSaveGate";
+import WorldSaveGate from "@/components/WorldSaveGate";
 import AccountProfileSelect from "@/components/menu/AccountProfileSelect";
 import AuthScreen from "@/components/menu/AuthScreen";
 import OnlineWorldSelect from "@/components/menu/OnlineWorldSelect";
+import OpeningDialog, { type Opening } from "@/components/menu/OpeningDialog";
 import ProfileSelect from "@/components/menu/ProfileSelect";
 import WelcomeScreen from "@/components/menu/WelcomeScreen";
 import WorldSelect from "@/components/menu/WorldSelect";
-import { currentUser, onlineUsed, type OnlineUser } from "@/lib/auth/client";
 import { readSessionPointer, writeSessionPointer } from "@/lib/game/activeSession";
+import { reconcileCloudSave, replaceWithCloudCopy, type BlockedOpen } from "@/lib/game/cloudReconcile";
 import { migrateLegacySave } from "@/lib/game/legacyMigration";
-import { DEFAULT_SKIN_ID, isSkinId } from "@/lib/game/playerSkins";
-import { getProfile, setActiveProfile, type Profile } from "@/lib/game/profiles";
-import { createWorld, deleteWorld, getWorld, readWorlds, touchWorld, type WorldMeta } from "@/lib/game/worlds";
+import { getProfile, setActiveProfile } from "@/lib/game/profiles";
+import { createWorld, deleteWorld, getWorld, readWorlds, touchWorld } from "@/lib/game/worlds";
 import { requestPersistentStorage, worldSaves } from "@/lib/game/saveStore";
-import { UnreadableSaveError } from "@/lib/game/save";
-import { pullCloudSaveIfNewer } from "@/lib/game/cloudSaves";
-import { deleteOnlineWorld, requestJoinTicket, type OnlineWorld } from "@/lib/online/onlineClient";
+import { deleteOnlineWorld, type OnlineWorld } from "@/lib/online/onlineClient";
+import { cloudCacheKey, cloudWorldMeta, onlineWorldMeta, profileFromOnline } from "@/lib/online/playable";
 import type { OnlineProfile } from "@/lib/online/profilesClient";
 import type { NetworkSession } from "@/lib/net/NetworkSession";
 import { installUiTiles } from "@/lib/ui/chromeTiles";
@@ -50,46 +51,10 @@ type Screen =
   // An account profile's singleplayer (sp-cloud) world: full local engine, no
   // game server — the save syncs to the account as a cloud blob.
   | { name: "play-cloud"; profile: OnlineProfile; world: OnlineWorld; blocked?: BlockedOpen }
-  // play-online carries the play-usable identity derived from the account
-  // profile, plus that profile itself so "quit to worlds" returns to its list.
-  | { name: "play-online"; profile: Profile; world: OnlineWorld; session: NetworkSession; onlineProfile: OnlineProfile };
-
-/** A play-usable Profile from a server-side account profile (skin sanitized). */
-function profileFromOnline(profile: OnlineProfile): Profile {
-  return { id: profile.id, name: profile.name, skinId: isSkinId(profile.skinId) ? profile.skinId : DEFAULT_SKIN_ID, createdAt: 0 };
-}
-
-/**
- * An account singleplayer world's meta: the `cloud:` id keys this device's
- * localStorage save cache, and `cloudId` makes the game hook's autosave sync
- * push every save up to the account blob.
- */
-function cloudWorldMeta(world: OnlineWorld, profileId: string): WorldMeta {
-  return { ...onlineWorldMeta(world, profileId), id: `cloud:${world.id}`, cloudId: world.id };
-}
-
-/** Online worlds mount the same game subtree; the meta is a projection of the server row. */
-function onlineWorldMeta(world: OnlineWorld, profileId: string): WorldMeta {
-  return {
-    id: `online:${world.id}`,
-    profileId,
-    name: world.name,
-    seed: world.seed,
-    worldType: world.worldType as WorldMeta["worldType"],
-    gameMode: world.gameMode as WorldMeta["gameMode"],
-    difficulty: world.difficulty as WorldMeta["difficulty"],
-    hardcore: world.hardcore,
-    worldgenVersion: world.worldgenVersion,
-    createdAt: 0,
-    lastPlayedAt: 0
-  };
-}
+  | { name: "play-online"; profile: OnlineProfile; world: OnlineWorld; session: NetworkSession };
 
 /** Downloaded separately from the menu (gameBundle.ts). Rendered inside a LoadingCover, which shows until it is here and running. */
 const MinecraftGame = lazy(loadGame);
-
-/** How long the welcome gate may wait on the session probe before showing. */
-const AUTH_PROBE_TIMEOUT_MS = 4000;
 
 export default function GameShell() {
   const [ready, setReady] = useState(false);
@@ -100,141 +65,61 @@ export default function GameShell() {
   // construction-time) rebuilds around the session's freshly-swapped replica.
   // The session itself — and its socket — live OUTSIDE the mount and survive.
   const [dimensionNonce, setDimensionNonce] = useState(0);
-  const [connecting, setConnecting] = useState<string | null>(null);
-  const [connectError, setConnectError] = useState<string | null>(null);
-  // When an upgrade can't tell whether local or cloud is newer, the player picks.
-  // Held while the open flow awaits their choice; the callbacks resolve it.
-  const [conflict, setConflict] = useState<{ worldName: string; onKeepLocal: () => void; onTakeCloud: () => void } | null>(null);
-  // A join is in flight — guards against a double-click opening (and leaking) a
-  // second socket. A ref, not `connecting`, so it's set synchronously.
-  const joiningRef = useRef(false);
-  // The signed-in account (its presence flips the menu into account mode).
-  // Offline-first: never asked until this browser went online.
-  const [onlineUser, setOnlineUser] = useState<OnlineUser | null>(null);
-  // The local-worlds door: a signed-in account browsing its local (browser)
-  // profiles/worlds — where cloud-save sync lives — without signing out.
-  const [browsingLocal, setBrowsingLocal] = useState(false);
-  // True once the mount-time session probe has answered (or was skipped) —
-  // the welcome gate holds a neutral frame until then, so a signed-in reload
-  // lands straight on the account home with no gate flash.
-  const [authProbed, setAuthProbed] = useState(false);
-  const refreshOnlineUser = useCallback(() => {
-    if (!onlineUsed()) {
-      // Pure-local browser: nothing to probe. Microtask hop keeps the set off
-      // the synchronous effect path (cascading-render lint).
-      queueMicrotask(() => setAuthProbed(true));
-      return;
-    }
-    // A hung probe (stalled fetch, dead proxy) must not strand the gate on the
-    // neutral frame: reveal it at the deadline and treat the visitor as logged
-    // out — a probe that settles later still flips into account mode.
-    const deadline = setTimeout(() => setAuthProbed(true), AUTH_PROBE_TIMEOUT_MS);
-    void currentUser().then(
-      (user) => {
-        clearTimeout(deadline);
-        setOnlineUser(user);
-        if (!user) setBrowsingLocal(false); // signed out: the door has no "back"
-        setAuthProbed(true);
-      },
-      () => {
-        clearTimeout(deadline);
-        setAuthProbed(true); // probe failed (offline): treat as logged out
-      }
-    );
-  }, []);
+  const [opening, setOpening] = useState<Opening | null>(null);
+  const { user: onlineUser, probed: authProbed, browsingLocal, setBrowsingLocal, refresh: refreshOnlineUser, signedOut } = useAccount();
 
-  /**
-   * Reconcile a cloud-linked world's local save with the cloud before opening.
-   * `localKey` is the IndexedDB key, `cloudId` the row id. Adopt/keep-local are
-   * automatic; a genuine upgrade divergence asks the player (the modal below),
-   * then either takes the cloud save or keeps local — both seed the cursor so
-   * sync works afterward. The cursor only advances after the durable local write.
-   *
-   * Resolves to what went wrong when this device's copy can't be read, or when
-   * there is none and the cloud one can't be: opening would boot an empty world
-   * over a save we just couldn't see. A failed local read ends it right here.
-   * Carrying on would skip the cloud and leave the gate to read again — and if
-   * that read came back empty, the empty world's first push would hold a valid
-   * revision and replace the account's save.
-   */
-  const reconcileCloudSave = useCallback(async (localKey: string, cloudId: string, worldName: string): Promise<BlockedOpen | undefined> => {
-    setConnecting(worldName);
-    let copy: BlockedOpen["copy"] = "local"; // the one being read
-    let hasLocalSave = false;
+  // One world is opened at a time: a second click would leak a socket, or create
+  // the downloaded world twice. A ref, so that it holds within the same render.
+  const busyRef = useRef(false);
+  const exclusively = async (open: () => Promise<void>) => {
+    if (busyRef.current) return;
+    busyRef.current = true;
     try {
-      // Whether a durable local save exists decides an ambiguous cursor: no cursor
-      // + a local save is an upgraded device to protect, not a fresh download.
-      hasLocalSave = (await worldSaves.read(localKey)) !== null;
-      copy = "cloud";
-      // Scope the sync cursor to this local copy (localKey), not the cloud id: the
-      // account cache (`cloud:<id>`) and a downloaded local world can both link one
-      // cloud world, and each must track its own last-synced revision.
-      const decision = await pullCloudSaveIfNewer(cloudId, localKey, hasLocalSave);
-      hasLocalSave = true; // past here a failed disk write still leaves the adopted save readable from the store's memory
-      if (decision.kind === "adopt") {
-        await worldSaves.write(localKey, decision.save);
-        decision.commitCursor();
-      } else if (decision.kind === "conflict") {
-        setConnecting(null); // drop the "Opening…" gate so the choice stands alone
-        const takeCloud = await new Promise<boolean>((resolve) => {
-          setConflict({ worldName, onKeepLocal: () => resolve(false), onTakeCloud: () => resolve(true) });
-        });
-        setConflict(null);
-        setConnecting(worldName); // re-raise the gate so the save write doesn't flash the menu
-        if (takeCloud) await worldSaves.write(localKey, decision.cloudSave);
-        decision.commitCursor(); // the choice resolved which content this device holds
-      }
-      // keep-local → leave the local save untouched
-      return undefined;
-    } catch (error) {
-      if (hasLocalSave) return undefined; // play the local copy; the next open reconciles
-      return { reason: error instanceof UnreadableSaveError ? error.reason : "unavailable", copy };
+      await open();
     } finally {
-      setConnecting(null);
+      busyRef.current = false;
+    }
+  };
+
+  /** Settles which save a cloud-linked world opens with, behind the "Opening…" gate. */
+  const reconcile = useCallback(async (localKey: string, cloudId: string, worldName: string): Promise<BlockedOpen | undefined> => {
+    const gate: Opening = { kind: "opening", worldName };
+    setOpening(gate);
+    try {
+      return await reconcileCloudSave(localKey, cloudId, async () => {
+        const takeCloud = await new Promise<boolean>((choose) => setOpening({ kind: "conflict", worldName, choose }));
+        setOpening(gate); // the save still has to be written: don't flash the menu
+        return takeCloud;
+      });
+    } finally {
+      setOpening(null);
     }
   }, []);
 
   /**
    * Open a world for play. A cloud-linked one (WorldMeta.cloudId) reconciles
-   * first, then boots from disk like any other world — reusing the "Opening…"
-   * gate. The caller owns the `joiningRef` guard (this helper does not), so the
-   * materialize-then-open path can hold it across `createWorld` too.
+   * first, then boots from disk like any other world. Not `exclusively` by
+   * itself: downloading a world has to hold that from before it creates one.
    */
   const openWorld = useCallback(
     async (profileId: string, worldId: string) => {
       const world = getWorld(worldId);
       touchWorld(worldId);
       writeSessionPointer({ profileId, worldId });
-      const blocked = world?.cloudId ? await reconcileCloudSave(worldId, world.cloudId, world.name) : undefined;
+      const blocked = world?.cloudId ? await reconcile(worldId, world.cloudId, world.name) : undefined;
       setReloadNonce((nonce) => nonce + 1); // "Try again" re-opens the world already on screen: remount its gate
       setScreen({ name: "play", profileId, worldId, blocked });
     },
-    [reconcileCloudSave]
+    [reconcile]
   );
 
-  /**
-   * Swap a damaged local copy for the account's. The damaged bytes are kept
-   * under a backup key first — they may still be recoverable by hand.
-   */
   const loadCloudCopy = async (localKey: string, cloudId: string) => {
-    const decision = await pullCloudSaveIfNewer(cloudId, localKey, false);
-    if (decision.kind !== "adopt") throw new Error("no cloud copy to load");
-    await worldSaves.backup(localKey);
-    await worldSaves.write(localKey, decision.save);
-    decision.commitCursor();
+    await replaceWithCloudCopy(localKey, cloudId);
     setScreen((current) => (current.name === "play" || current.name === "play-cloud" ? { ...current, blocked: undefined } : current));
     setReloadNonce((nonce) => nonce + 1);
   };
 
-  const playLocal = async (profileId: string, worldId: string) => {
-    if (joiningRef.current) return;
-    joiningRef.current = true;
-    try {
-      await openWorld(profileId, worldId);
-    } finally {
-      joiningRef.current = false;
-    }
-  };
+  const playLocal = (profileId: string, worldId: string) => exclusively(() => openWorld(profileId, worldId));
 
   /**
    * Open an account singleplayer world: reconcile this device's save cache
@@ -243,79 +128,34 @@ export default function GameShell() {
    * Unlike local worlds there is no manifest entry and no session-resume
    * pointer; a reload lands back on the menu (like play-online).
    */
-  const playCloud = async (profile: OnlineProfile, world: OnlineWorld) => {
-    if (joiningRef.current) return;
-    joiningRef.current = true;
-    try {
-      const blocked = await reconcileCloudSave(`cloud:${world.id}`, world.id, world.name);
+  const playCloud = (profile: OnlineProfile, world: OnlineWorld) =>
+    exclusively(async () => {
+      const blocked = await reconcile(cloudCacheKey(world), world.id, world.name);
       setReloadNonce((nonce) => nonce + 1); // see openWorld
       setScreen({ name: "play-cloud", profile, world, blocked });
-    } finally {
-      joiningRef.current = false;
-    }
-  };
+    });
 
   /** Materialize a cloud save as a local world (linked by cloudId), then open it — the pull-on-open fills it in. */
-  const downloadCloud = async (profileId: string, world: OnlineWorld) => {
-    // Guard BEFORE createWorld so a fast double-click can't persist two local
-    // worlds sharing the same cloudId (the second open would just be dropped).
-    if (joiningRef.current) return;
-    joiningRef.current = true;
-    try {
-      const local = createWorld(profileId, world.name, String(world.seed), {
-        worldType: world.worldType as WorldMeta["worldType"],
-        gameMode: world.gameMode as WorldMeta["gameMode"],
-        difficulty: world.difficulty as WorldMeta["difficulty"],
-        hardcore: world.hardcore,
-        worldgenVersion: world.worldgenVersion,
-        cloudId: world.id
-      });
+  const downloadCloud = (profileId: string, world: OnlineWorld) =>
+    exclusively(async () => {
+      const { worldType, gameMode, difficulty, hardcore, worldgenVersion } = world;
+      const local = createWorld(profileId, world.name, String(world.seed), { worldType, gameMode, difficulty, hardcore, worldgenVersion, cloudId: world.id });
       await openWorld(profileId, local.id);
-    } finally {
-      joiningRef.current = false;
-    }
-  };
+    });
 
-  /** Account profile → ticket → socket → replica sync → play. The profile's id
-   *  rides the ticket so the roster shows that profile's name and skin. */
-  const playOnline = async (profile: Profile, world: OnlineWorld, onlineProfile: OnlineProfile) => {
-    if (joiningRef.current) return; // a join is already in flight
-    joiningRef.current = true;
-    setConnectError(null);
-    setConnecting(world.name);
-    const ticketProfileId = onlineProfile.id;
-    try {
-      // Before the ticket, which expires a minute after it is minted.
-      const { connectNetworkSession } = await loadOnlineGame();
-      // No sign-in pre-check: this is only reachable from account mode, and an
-      // expired session just fails the ticket mint into the dialog below.
-      const grant = await requestJoinTicket(world.id, ticketProfileId);
-      if (!grant) throw new Error("could not get a join ticket — are you still signed in, and is the game server configured?");
-      // The reconnect ladder mints a fresh short-lived ticket each retry — the
-      // 60 s TTL means a stale one is useless a minute after a drop.
-      const session = await connectNetworkSession(
-        grant.gameServerUrl,
-        grant.ticket,
-        {
-          // Server-initiated dimension travel: the session already swapped its
-          // replica; remount the game around it so the renderer rebuilds too.
-          onDimension: () => setDimensionNonce((nonce) => nonce + 1)
-        },
-        {
-          reconnect: async () => {
-            const next = await requestJoinTicket(world.id, ticketProfileId);
-            return next ? { url: next.gameServerUrl, ticket: next.ticket } : null;
-          }
-        }
-      );
-      setScreen({ name: "play-online", profile, world, session, onlineProfile });
-    } catch (error) {
-      setConnectError(error instanceof Error ? error.message : "connection failed");
-    } finally {
-      setConnecting(null);
-      joiningRef.current = false;
-    }
-  };
+  const playOnline = (onlineProfile: OnlineProfile, world: OnlineWorld) =>
+    exclusively(async () => {
+      setOpening({ kind: "opening", worldName: world.name });
+      try {
+        // Server-initiated travel: the session has already swapped its replica;
+        // remount the game around it so the renderer is rebuilt too.
+        const session = await joinOnlineWorld(world, onlineProfile.id, () => setDimensionNonce((nonce) => nonce + 1));
+        setScreen({ name: "play-online", profile: onlineProfile, world, session });
+        setOpening(null);
+      } catch (error) {
+        setOpening({ kind: "failed", reason: error instanceof Error ? error.message : "connection failed" });
+      }
+    });
 
   useEffect(() => {
     installUiTiles(); // the menu chrome shares the in-game noise tiles
@@ -345,62 +185,21 @@ export default function GameShell() {
     };
     // Microtask hop keeps this off the synchronous effect path (cascading-render lint).
     queueMicrotask(() => void resume().finally(() => setReady(true)));
-  }, [openWorld]);
+  }, [openWorld, setBrowsingLocal]);
 
   useSessionLifetime(screen.name === "play-online" ? screen.session : null);
 
   // Fetch the game while the player is still choosing a world.
   useEffect(() => whenIdle(() => void preloadGame()), []);
 
-  // Discover an existing account session so a signed-in reload lands in account
-  // mode (offline-first: refreshOnlineUser no-ops until this browser went online).
-  useEffect(() => refreshOnlineUser(), [refreshOnlineUser]);
-
-  // The "Opening…" gate and join-failure dialog, shared by both world lists.
-  const netModals = (
-    <>
-      {connecting && (
-        <div className="net-modal" role="status">
-          <div className="net-modal-box">Opening “{connecting}”…</div>
-        </div>
-      )}
-      {connectError && (
-        <div className="net-modal" role="alertdialog" aria-label="Connection failed">
-          <div className="net-modal-box">
-            <p>Couldn&apos;t join: {connectError}</p>
-            <button type="button" className="mc-button" onClick={() => setConnectError(null)}>
-              OK
-            </button>
-          </div>
-        </div>
-      )}
-      {conflict && (
-        <div className="net-modal" role="alertdialog" aria-label="Cloud save conflict">
-          <div className="net-modal-box">
-            <p>
-              “{conflict.worldName}” may have changed on another device since this one last synced, and we can&apos;t tell which is newer. Keep this
-              device&apos;s version, or load the cloud copy?
-            </p>
-            <div className="menu-confirm-actions">
-              <button type="button" className="mc-button" onClick={conflict.onKeepLocal}>
-                Keep this device
-              </button>
-              <button type="button" className="mc-button" onClick={conflict.onTakeCloud}>
-                Load cloud copy
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
-    </>
-  );
+  const openingDialog = <OpeningDialog opening={opening} onDismiss={() => setOpening(null)} />;
 
   // localStorage is read below; hold the neutral frame until we're client-side.
   if (!ready) {
     return (
       <>
         <div className="menu-screen" />
-        {netModals}
+        {openingDialog}
       </>
     );
   }
@@ -441,7 +240,7 @@ export default function GameShell() {
               />
             )}
           </WorldSaveGate>
-          {netModals}
+          {openingDialog}
         </>
       );
     }
@@ -449,7 +248,7 @@ export default function GameShell() {
 
   if (screen.name === "play-cloud") {
     const backToWorlds: Screen = { name: "online-worlds", profile: screen.profile };
-    const localKey = `cloud:${screen.world.id}`;
+    const localKey = cloudCacheKey(screen.world);
     return (
       <>
         <WorldSaveGate
@@ -482,7 +281,7 @@ export default function GameShell() {
             />
           )}
         </WorldSaveGate>
-        {netModals}
+        {openingDialog}
       </>
     );
   }
@@ -491,13 +290,13 @@ export default function GameShell() {
     // Quit returns to the account profile's online worlds. The shell owns the
     // session's lifetime (dimension travel remounts the game around the SAME
     // live socket): useSessionLifetime ends it once this screen is left.
-    const backToWorlds: Screen = { name: "online-worlds", profile: screen.onlineProfile };
+    const backToWorlds: Screen = { name: "online-worlds", profile: screen.profile };
     return (
       <LoadingCover key={`online:${screen.world.id}:${dimensionNonce}`} worldName={screen.world.name}>
         {(onReady) => (
           <MinecraftGame
             world={onlineWorldMeta(screen.world, screen.profile.id)}
-            profile={screen.profile}
+            profile={profileFromOnline(screen.profile)}
             initialSave={null} // the server owns the world; nothing is read locally
             online={screen.session}
             onQuitToWorlds={() => setScreen(backToWorlds)}
@@ -527,7 +326,7 @@ export default function GameShell() {
             cloudEnabled={onlineUser !== null}
             onBack={() => setScreen({ name: "profile-select" })}
           />
-          {netModals}
+          {openingDialog}
         </>
       );
     }
@@ -538,11 +337,11 @@ export default function GameShell() {
       <>
         <OnlineWorldSelect
           profile={screen.profile}
-          onPlayOnline={(world) => void playOnline(profileFromOnline(screen.profile), world, screen.profile)}
+          onPlayOnline={(world) => void playOnline(screen.profile, world)}
           onPlayCloud={(world) => void playCloud(screen.profile, world)}
           onBack={() => setScreen({ name: "profile-select" })}
         />
-        {netModals}
+        {openingDialog}
       </>
     );
   }
@@ -564,7 +363,7 @@ export default function GameShell() {
           setScreen({ name: "profile-select" });
         }}
         onSignedOut={() => {
-          setOnlineUser(null);
+          signedOut();
           setScreen({ name: "welcome" }); // sign-out lands on the gate
         }}
       />

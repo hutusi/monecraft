@@ -6,6 +6,7 @@ import { writeSessionPointer } from "@/lib/game/activeSession";
 import { gzipJson } from "@/lib/game/cloudSaves";
 import { WORLDGEN_VERSION } from "@/lib/game/config";
 import { worldSaves } from "@/lib/game/saveStore";
+import type { SaveData } from "@/lib/game/types";
 
 /**
  * Opening a cloud-linked world while this device's storage misbehaves. The trap
@@ -13,7 +14,7 @@ import { worldSaves } from "@/lib/game/saveStore";
  * boots an empty world whose first push carries a valid revision and replaces
  * the account's save. So: the game must not start, and the player is told.
  */
-describe("a cloud-linked world whose local copy can't be read", () => {
+describe("opening a cloud-linked world", () => {
   const originalFetch = globalThis.fetch;
   let read: Mock<typeof worldSaves.read>;
   let spies: Array<{ mockRestore(): void }>;
@@ -54,6 +55,9 @@ describe("a cloud-linked world whose local copy can't be read", () => {
     expect(document.querySelector(".world-loading")).toBeNull();
   };
 
+  /** There is a local save when the world is opened; the read after that fails, so no test boots the game itself. */
+  const openThenStop = () => read.mockResolvedValueOnce({ seed: 1 } as SaveData).mockRejectedValue(new Error("enough"));
+
   test("opened from the menu, it stays closed until the read works again", async () => {
     read.mockRejectedValueOnce(new Error("storage hiccup")); // then: "no save here"
     render(<GameShell />);
@@ -75,6 +79,34 @@ describe("a cloud-linked world whose local copy can't be read", () => {
     read.mockRejectedValueOnce(new Error("storage hiccup"));
     render(<GameShell />);
     await waitFor(() => expect(worldSaves.write).toHaveBeenCalledTimes(1));
+    expect(requests).toEqual(["GET /api/worlds/c1/save"]);
+  });
+
+  test("when neither save is known to be newer, the player's pick is the one that opens", async () => {
+    localStorage.removeItem("minecraft_cloud_rev_w1"); // synced by a version that kept no revision
+    openThenStop();
+    render(<GameShell />);
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole("button", { name: "Play locally" }));
+    await user.click(await screen.findByTestId("profile-p1"));
+    await user.click(await screen.findByTestId("world-w1"));
+    expect((await screen.findByRole("alertdialog")).textContent).toContain("“Home” may have changed on another device");
+    expect(worldSaves.write).not.toHaveBeenCalled();
+    await user.click(screen.getByRole("button", { name: "Load cloud copy" }));
+    await waitFor(() => expect(worldSaves.write).toHaveBeenCalledWith("w1", expect.objectContaining({ version: 18 })));
+    expect((await screen.findByRole("alert")).textContent).toContain("Home");
+    expect(screen.queryByRole("alertdialog")).toBeNull();
+  });
+
+  test("a double click opens the world once", async () => {
+    openThenStop();
+    render(<GameShell />);
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole("button", { name: "Play locally" }));
+    await user.click(await screen.findByTestId("profile-p1"));
+    await user.dblClick(await screen.findByTestId("world-w1"));
+    expect(screen.getByText("Opening “Home”…")).toBeTruthy();
+    await screen.findByRole("alert");
     expect(requests).toEqual(["GET /api/worlds/c1/save"]);
   });
 });

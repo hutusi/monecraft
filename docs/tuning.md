@@ -534,9 +534,9 @@ None affect single-player, and none are save-sensitive.
 - **`ROOM_CAPACITY`** (`8`, protocol.ts) — max players per world. The v1 co-op
   scale the whole design assumes; raising it grows the per-tick pose/self fan-out
   quadratically, so re-measure with `loadSim` before nudging it.
-- **`MAX_ROOMS`** (env, default `6`) — worlds one process hosts (memory: ~40 MB
-  each; the per-voxel light cache is renderer-only, so headless room engines
-  never allocate it). Joins beyond it are refused at the door, not thrashed.
+- **`MAX_ROOMS`** (env, default `6`, `index.ts`) — worlds one process hosts
+  (memory: ~40 MB each; the per-voxel light cache is renderer-only, so headless
+  room engines never allocate it). Joins beyond it are refused at the door, not thrashed.
   Tune from `/rooms` p95 tick + peak memory.
 - **Tick rate** — `TICK_SECONDS` (`0.05` = 20 Hz, `tickDriver.ts`) is the room
   sim + pose-stream cadence. The whole latency budget hangs off it; not a
@@ -581,19 +581,19 @@ None affect single-player, and none are save-sensitive.
 - **Fault tolerance** — `MAX_FAILED_TICKS` (`20` = 1 s, `room.ts`): consecutive
   throwing ticks before a room is dropped without saving. Lower gives up on
   worlds that would have recovered; higher keeps players in a frozen one longer.
-- **Nether shard linger** — `NETHER_SHARD_LINGER_MS` (env, default `60000`):
-  how long a room keeps its EMPTY nether engine before persisting and dropping
-  it (~40 MB back). Longer = snappier there-and-back trips (no worldgen
-  re-boot); shorter = less memory held by abandoned nethers. The shard reboots
-  transparently on the next travel or nether-side rejoin.
+- **Nether shard linger** — `NETHER_SHARD_LINGER_MS` (env, default `60000`,
+  `dimensionShards.ts`): how long a room keeps its EMPTY nether engine before
+  persisting and dropping it (~40 MB back). Longer = snappier there-and-back
+  trips (no worldgen re-boot); shorter = less memory held by abandoned nethers.
+  The shard reboots transparently on the next travel or nether-side rejoin.
 - **Reconnect** — `RECONNECT_DELAYS_MS` (`[1,2,4,8,8] s`, protocol.ts) is the
   client back-off ladder; the join ticket TTL is `TICKET_TTL_SECONDS` (`60`,
   `tickets.ts`).
 - **Replay log** — `COMMAND_LOG_SIZE` (env, default `4096`) bounds each room's
   in-memory command ring dumped by `/rooms/:id/log`.
 - **Latency sim** — `NEXT_PUBLIC_NET_SIM_LATENCY_MS` / `NEXT_PUBLIC_NET_SIM_JITTER_MS`
-  (env, default `0`) seed the client's artificial one-way delay and per-message
-  jitter; `window.__monecraft.net.setSimulatedLatency(ms, jitterMs?)` overrides
+  (env, default `0`, `NetworkSession.ts`) seed the client's artificial one-way
+  delay and per-message jitter; `window.__monecraft.net.setSimulatedLatency(ms, jitterMs?)` overrides
   both live (delivery stays FIFO, like TCP). The F3 overlay shows the live
   RTT/jitter/interp-delay and in/out KB/s while online.
 

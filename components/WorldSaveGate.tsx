@@ -3,12 +3,10 @@
 import { useEffect, useState, type ReactNode } from "react";
 import LoadingCover from "@/components/LoadingCover";
 import WorldUnreadable from "@/components/menu/WorldUnreadable";
+import type { BlockedOpen } from "@/lib/game/cloudReconcile";
 import { type UnreadableReason, UnreadableSaveError } from "@/lib/game/save";
 import { worldSaves } from "@/lib/game/saveStore";
 import type { SaveData } from "@/lib/game/types";
-
-/** Why opening stopped before the gate, and which copy of the save was the problem. */
-export type BlockedOpen = { reason: UnreadableReason; copy: "local" | "cloud" };
 
 type WorldSaveGateProps = {
   worldId: string;
