@@ -559,6 +559,30 @@ describe("catching up after a dropped frame", () => {
   });
 });
 
+describe("a whole ride within dropped frames", () => {
+  // Their client never heard of it, so nothing tells it to go where they got off.
+  for (const blocks of [3, 30]) {
+    test(`leaves nobody in two places (${blocks} blocks)`, async () => {
+      online = await openOnlineRoom();
+      const alice = await online.join("alice", "owner");
+      let now = performance.now();
+      const draw = async () => {
+        alice.session.afterFrame((now += 50)); // says where it has them
+        await online.exchange();
+      };
+      await draw();
+      alice.lineFull = true;
+      alice.there.mountedVehicleId = 77;
+      alice.there.position.x += blocks;
+      for (let i = 0; i < 10; i += 1) await draw();
+      alice.there.mountedVehicleId = null;
+      alice.lineFull = false;
+      await draw();
+      expect(alice.here.position.x).toBeCloseTo(alice.there.position.x);
+    });
+  }
+});
+
 describe("the end of a game online", () => {
   type Inside = { damageEnvironmental(player: unknown, amount: number): void; removeMobAt(index: number): void };
   const inside = () => online.room.engine as unknown as Inside;
