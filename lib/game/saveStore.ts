@@ -191,8 +191,16 @@ export function createWorldSaveStore(deps: { kv?: AsyncKv; storage?: Storage; no
       // Clear the legacy key immediately (sync, cheap) so no fallback read can
       // see the blob again, then tombstone the IndexedDB record.
       removeLsKey(worldId);
+      const before = latest.get(worldId);
       latest.set(worldId, null);
-      return enqueueFlush(worldId);
+      return enqueueFlush(worldId).catch((error: unknown) => {
+        // It is still there, and has to read that way: something else would be written over it.
+        if (latest.get(worldId) === null) {
+          if (before) latest.set(worldId, before);
+          else latest.delete(worldId);
+        }
+        throw error;
+      });
     },
 
     async backup(worldId) {

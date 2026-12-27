@@ -176,6 +176,7 @@ export function createCloudSaves(deps: { storage?: Storage; timeoutMs?: number }
         // upload whose answer never came. Then this one goes on top of it.
         const there = await fetchCloudSave(cloudWorldId, controller.signal);
         if (there.kind === "unreadable" && there.reason === "unavailable") return "error"; // can't tell: the next save asks again
+        if (isOutdated(localKey, save.origin, storage())) return "outdated"; // the world was opened with that save meanwhile
         if (retry || there.kind !== "save") return "conflict";
         const found = { origin: there.save.origin, revision: there.saveRevision };
         if (relationTo(localKey, save, found, storage()) !== "contained") return "conflict";

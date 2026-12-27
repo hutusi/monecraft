@@ -53,7 +53,8 @@ export function readLegacyStamp(cloudWorldId: string, storage: Storage): string 
 }
 
 /**
- * A copy's saves are numbered in the order they were made, and each carries its
+ * A copy's saves are numbered in the order they were made, by the clock, so that a
+ * number isn't given twice even if it can't be noted here. Each save carries its
  * number and the copy's id (`SaveData.origin`), on this device's disk and in the
  * account alike. So it never takes a guess whether the account has our own upload
  * or another device's, or which of the two saves is newer: not when an upload's
@@ -71,7 +72,7 @@ type LocalCopy = {
   branch: number;
   /** The save on this device it grew from: its number, or 0 for one from before there were any. None if it grew from the account's. */
   from: number;
-  /** The newest number given out. */
+  /** The newest number given out, if there was room to note it. */
   last: number;
   /**
    * The cursor holds for this save and those after it: they contain what the
@@ -114,14 +115,23 @@ function updateCopy(localKey: string, change: (copy: LocalCopy) => Partial<Local
   try {
     storage.setItem(COPY_KEY_PREFIX + localKey, JSON.stringify(copy));
   } catch {
-    // Storage full or blocked: saves go on, and are told apart by the cursor alone.
+    // Storage full or blocked: saves go on, and if this copy has no id yet, they are told apart by the cursor alone.
   }
   return copy;
 }
 
+/** Later than any before it, also where the clock was set back or `last` couldn't be noted. */
+const nextAfter = (last: number) => Math.max(last + 1, Date.now());
+
 /** Marks a save as this copy's newest. */
 export function stampSave(localKey: string, save: SaveData, storage: Storage): SaveData {
-  const { id, branch, last } = updateCopy(localKey, (copy) => ({ last: copy.last + 1 }), storage);
+  return stamped(
+    save,
+    updateCopy(localKey, ({ last }) => ({ last: nextAfter(last) }), storage)
+  );
+}
+
+function stamped(save: SaveData, { id, branch, last }: LocalCopy): SaveData {
   return { ...save, origin: { copy: id, branch, number: last } };
 }
 
@@ -131,8 +141,10 @@ export function stampSave(localKey: string, save: SaveData, storage: Storage): S
  * and be put on top of the very save we go on from.
  */
 export function stampTakenOver(localKey: string, save: SaveData, storage: Storage): SaveData {
-  updateCopy(localKey, ({ last }) => ({ branch: last, from: NONE }), storage);
-  return stampSave(localKey, save, storage);
+  return stamped(
+    save,
+    updateCopy(localKey, ({ last }) => ({ branch: last, from: NONE, last: nextAfter(last) }), storage)
+  );
 }
 
 /** Whether this copy has moved on since that save: a newer one, a reset, or the account's taken over. */
@@ -141,11 +153,15 @@ export function isOutdated(localKey: string, origin: SaveOrigin | undefined, sto
   return origin?.copy === id && origin.number < last;
 }
 
-/** Notes a reset. Returns how to take it back, for when the save turns out to be there still. */
+/**
+ * Notes a reset. Returns how to take it back, for when the save turns out to be
+ * there still: then it is the newest again too, unless something came after.
+ */
 export function markReset(localKey: string, storage: Storage): () => void {
-  const { reset } = readCopy(localKey, storage);
-  updateCopy(localKey, ({ last }) => ({ last: last + 1, reset: last + 1 }), storage);
-  return () => void updateCopy(localKey, () => ({ reset }), storage);
+  const before = readCopy(localKey, storage);
+  const at = nextAfter(before.last);
+  updateCopy(localKey, () => ({ last: at, reset: at }), storage);
+  return () => void updateCopy(localKey, ({ last }) => ({ last: last === at ? before.last : last, reset: before.reset }), storage);
 }
 
 /** Whether this copy was reset and the account has nothing of the new world yet. */

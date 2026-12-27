@@ -156,7 +156,7 @@ hearing of it (a dropped line, a closed tab), and a save can reach the account b
 not a full disk. So neither the cursor nor the disk alone can tell which of two saves
 is newer, or whether the account's is ours at all. Instead, each save of a linked
 world is stamped before it is written anywhere: `origin` holds the local copy's id
-and a number that counts up ([save-format.md](save-format.md)). The disk and the
+and a number that goes up ([save-format.md](save-format.md)). The disk and the
 account get the same stamp, and `lib/game/cloudCopy.ts` compares them:
 
 - **Same copy, higher number wins**, wherever it is. If the account has our own
@@ -171,9 +171,12 @@ account get the same stamp, and `lib/game/cloudCopy.ts` compares them:
   asked), or from one taken over, starts a new `branch`. When the account has a save of
   another branch that isn't part of what is here, the player is asked, as below.
 
-The copy's id, its counters and the number of its last reset are in localStorage
-(`minecraft_cloud_copy_<scope>`) next to the cursor. If they can't be stored, uploads
-go on and the cursor decides alone, as it does for another device's saves; then
+The copy's id, its newest number, its branch and its last reset are in localStorage
+(`minecraft_cloud_copy_<scope>`) next to the cursor. Numbers come from the clock, so
+that none is given twice even when there is no room to note the last one. What does
+get lost then is a reset or a new branch: the old world can come back from the
+account, or an older save pass for a newer one. If not even the id could be stored,
+uploads go on and the cursor decides alone, as it does for another device's saves; then
 `commitCursor()` has to wait until the local write commits, since a cursor moved past
 a failed write would make every later open read the remote as "not ahead".
 
@@ -234,7 +237,9 @@ state, and it shouldn't trust the row on the far side.
   higher one, the world opens as if it had a local save: fresh, also offline, unless
   another device has saved since. An upload of the old world that was already under way
   has a lower number, so the reset stands whenever its answer comes, or if it never
-  does, and one that hadn't left yet is dropped.
+  does, and one that hadn't left yet is dropped. If the local save can't be deleted,
+  the number is taken back and everything is as before, also when the player has left
+  the world by then.
 - **Save** — `lib/game/play/persistence.ts` mirrors each local autosave/quit up to the
   cloud when the world is `cloudId`-linked and the player is signed in
   (fire-and-forget so the fetch survives the unmount).
