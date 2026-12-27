@@ -14,8 +14,9 @@ export const metadata: Metadata = {
   title: "Monecraft",
   description,
   // Shared links need absolute image URLs. Unset, Next takes the deployment's
-  // address on Vercel, but localhost anywhere else: a build hosted elsewhere
-  // needs the variable for its link previews even without the online stack.
+  // address on Vercel (from its system environment variables, exposed by default),
+  // but localhost anywhere else: a build hosted elsewhere needs the variable for
+  // its link previews even without the online stack.
   metadataBase: process.env.BETTER_AUTH_URL ? new URL(process.env.BETTER_AUTH_URL) : undefined,
   openGraph: { title: "Monecraft", description, type: "website", siteName: "Monecraft" },
   twitter: { card: "summary_large_image" }
