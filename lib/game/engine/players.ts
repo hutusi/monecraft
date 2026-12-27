@@ -129,6 +129,15 @@ export function closePanels(player: PlayerState): void {
   player.openContainerIndex = null;
 }
 
+/** Each screen that wants the cursor, and whether it is in front of this player now. Always in the same order. */
+export function screensUp(state: GameState, player: PlayerState): boolean[] {
+  return [player.inventoryOpen, player.advancementsOpen, player.isDead, player.gameOver, state.victory];
+}
+
+export function hasScreenUp(state: GameState, player: PlayerState): boolean {
+  return screensUp(state, player).includes(true);
+}
+
 /** Whether a player can act on the world right now: alive, awake, nothing open in front of them, and not a spectator. */
 export function canAct(state: GameState, player: PlayerState): boolean {
   return !player.isDead && !player.inventoryOpen && state.sleepTimer <= 0 && canInteract(player.gameMode);

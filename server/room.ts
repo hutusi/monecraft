@@ -8,7 +8,7 @@ import { restorePlayerDimension, inventorySlotsSnapshot } from "@/lib/game/save"
 import type { DimensionId, SavedPlayer, SaveData } from "@/lib/game/types";
 import type { WorldType } from "@/lib/world/worldTypes";
 import { eventsFor } from "@/lib/game/engine/eventScope";
-import type { PlayerState } from "@/lib/game/engine/state";
+import type { AttributedGameEvent, PlayerState } from "@/lib/game/engine/state";
 import { encodeServerMessage, gzipWorldSync, qAng, qPos } from "@/lib/net/codec";
 import {
   CLOSE_KICKED,
@@ -55,6 +55,8 @@ type ClientConn = {
   missedFrame: boolean;
   /** Their last frame left positions out to save bandwidth. Vehicles and arrows aren't repeated either, so the next frame has them all. */
   owedPositions: boolean;
+  /** News from a dropped frame that no state repeats and the player must still get: a boss kill puts up their victory screen. */
+  owedEvents: AttributedGameEvent[];
   sink: ClientSink;
   /** Highest pose seq applied (stale/replayed packets drop). */
   poseSeq: number;
@@ -344,6 +346,7 @@ export class Room {
       dimension: shard.dimension,
       missedFrame: false,
       owedPositions: false,
+      owedEvents: [],
       sink,
       poseSeq: -1,
       lastPoseTick: this.tickCount,
@@ -627,6 +630,7 @@ export class Room {
     const day = this.tickCount % DAY_INTERVAL_TICKS === 0 ? this.shards.overworld.engine.state.dayClock : undefined;
 
     for (const conn of this.clients.values()) {
+      const data = perShard.get(conn.dimension)!; // no one changes shards between the step and here
       const buffered = conn.sink.bufferedAmount();
       if (buffered > BACKPRESSURE_KICK_BYTES) {
         conn.slowStrikes += 1;
@@ -635,6 +639,7 @@ export class Room {
           this.leave(conn.playerId);
         }
         conn.missedFrame = true;
+        conn.owedEvents.push(...data.events.filter((event) => event.type === "bossDefeated"));
         continue;
       }
       conn.slowStrikes = 0;
@@ -642,7 +647,6 @@ export class Room {
       if (conn.missedFrame && !shed) this.resync(conn);
       const catchUp = conn.owedPositions && !shed;
       conn.owedPositions = shed;
-      const data = perShard.get(conn.dimension)!; // no one changes shards between the step and here
       this.sendOpenContainer(conn); // ahead of the tick that opens the panel, which then never shows an empty chest
       const player = this.shardOf(conn).engine.state.players.get(conn.playerId);
       const self = player ? buildSelfDelta(player, conn.sentSelf) : null;
@@ -651,7 +655,7 @@ export class Room {
         t: "tick",
         n: this.tickCount,
         ...(data.blocks.length > 0 ? { blocks: data.blocks } : {}),
-        ev: eventsFor(conn.playerId, data.events),
+        ev: [...conn.owedEvents, ...eventsFor(conn.playerId, data.events)],
         pp: shed ? [] : this.shardOf(conn).playerPoses(conn.playerId),
         mp: shed ? [] : data.mobPoses,
         ...(!shed && vehiclePoses.length > 0 ? { vp: vehiclePoses } : {}),
@@ -659,6 +663,7 @@ export class Room {
         ...(day !== undefined ? { day } : {}),
         ...(self ? { self } : {})
       };
+      conn.owedEvents = [];
       const encoded = encodeServerMessage(message);
       this.bytesOut += encoded.length;
       conn.sink.send(encoded);

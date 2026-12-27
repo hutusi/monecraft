@@ -1,4 +1,4 @@
-import { closePanels } from "../players";
+import { closePanels, hasScreenUp } from "../players";
 import { readDebugInfo } from "../snapshot";
 import { nextCameraMode } from "../state";
 import { relocateToSafety, switchDifficulty, switchGameMode } from "../systems/modeSwitch";
@@ -34,11 +34,11 @@ export const sessionCommands = {
     // A shared world never pauses: on a server the pause menu is a purely
     // client-side overlay, so the command is ignored outright.
     if (authority === "server") return;
-    // The inventory panel, death screen, and victory screen own their
-    // lock-loss; only plain gameplay lock-loss (or an explicit Escape) opens
-    // the pause menu. Sleeping is a brief, atomic freeze — pausing mid-fade
-    // would stall the sleep timer (step early-returns on paused before sleep).
-    if (player.inventoryOpen || player.advancementsOpen || player.isDead || state.sleepTimer > 0 || state.victory || player.gameOver) return;
+    // A screen that is up freed the cursor itself; only plain gameplay
+    // lock-loss (or an explicit Escape) opens the pause menu. Sleeping is a
+    // brief, atomic freeze — pausing mid-fade would stall the sleep timer
+    // (step early-returns on paused before sleep).
+    if (hasScreenUp(state, player) || state.sleepTimer > 0) return;
     state.paused = true;
     closePanels(player);
   },

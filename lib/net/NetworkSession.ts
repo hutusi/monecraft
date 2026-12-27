@@ -59,7 +59,15 @@ export type NetworkSessionOptions = {
 };
 
 /** Commands that never leave the client: pure presentation on the replica. */
-const LOCAL_COMMANDS = new Set<Command["type"]>(["toggleInventory", "toggleAdvancements", "toggleDebug", "toggleCameraView", "pause", "resume"]);
+const LOCAL_COMMANDS = new Set<Command["type"]>([
+  "toggleInventory",
+  "toggleAdvancements",
+  "toggleDebug",
+  "toggleCameraView",
+  "pause",
+  "resume",
+  "dismissVictory"
+]);
 
 /** Ping cadence — 1 Hz keeps the clock's min-RTT window (~16 samples) fresh at ~40 B/s. */
 const PING_INTERVAL_MS = 1000;
@@ -154,6 +162,11 @@ export async function connectNetworkSession(
       onStatus: setStatus,
       onMessage,
       onResumed(resumed) {
+        // It may be a new server with its own time: ask for that at once, and
+        // stamp no attack with the old one's until it has answered.
+        clock.reset();
+        lastRenderTimeMs = null;
+        lastPingMs = Number.NEGATIVE_INFINITY;
         // Same room, same id: keep the replica; the world-sync that follows
         // re-seeds it. Just refresh the roster and the server-time anchor.
         // EXCEPT when the server has us in another dimension (a drop raced a
@@ -242,7 +255,11 @@ export async function connectNetworkSession(
         if (message.vp) replica.applyVehicles(message.vp);
         if (message.prj) replica.applyProjectiles(message.prj);
         const nowMs = performance.now();
-        for (const event of message.ev) if (!replica.isOwnEcho(event, nowMs)) present(event);
+        for (const event of message.ev) {
+          // Everyone gets the victory screen and closes their own, so it is kept here.
+          if (event.type === "bossDefeated") replica.state.victory = true;
+          if (!replica.isOwnEcho(event, nowMs)) present(event);
+        }
         return;
       }
       case "mobsKeyframe":

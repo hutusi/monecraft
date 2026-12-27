@@ -26,6 +26,60 @@ async function waitForGame(page: Page): Promise<void> {
   await page.waitForFunction(() => window.__monecraft!.renderer.renderedTriangles() > 0, undefined, { timeout: 30000 });
 }
 
+/** Signs a new account up, and leaves it inside a new local world called Roamer. */
+async function intoNewLocalWorld(page: Page): Promise<void> {
+  // Seed a profile for the local-worlds half of the journey (sign-in itself
+  // starts at the welcome gate — no local profile needed for it).
+  await page.addInitScript(() => {
+    if (!localStorage.getItem("minecraft_profiles_v1")) {
+      localStorage.setItem(
+        "minecraft_profiles_v1",
+        JSON.stringify({ version: 1, profiles: [{ id: "cloud-profile", name: "Cloudy", skinId: "default", createdAt: 1 }], activeProfileId: "cloud-profile" })
+      );
+    }
+  });
+  await page.goto("/");
+
+  // ── register an account, then reach the local menus through the door ────
+  // Unique per attempt: the pglite webServer keeps its data across retries
+  // within one run, and a re-registered email fails with "already exists".
+  await page.getByRole("button", { name: "Sign in", exact: true }).click();
+  await page.getByRole("button", { name: "I need an account" }).click();
+  await page.getByLabel("Email").fill(`cloudy-${Date.now().toString(36)}@example.com`);
+  await page.getByLabel("Display name").fill("Cloudy");
+  await page.getByLabel("Password").fill("hunter2hunter2");
+  await page.getByRole("button", { name: "Create account" }).click();
+
+  // Signing in flips the menu to the account home; cloud saves live with the
+  // LOCAL worlds, one local-worlds footer link away.
+  await expect(page.getByText("Online Profiles")).toBeVisible({ timeout: 15000 });
+  await page.getByTestId("play-locally").click();
+  await page.getByTestId("profile-cloud-profile").click();
+
+  await page.getByTestId("new-world").click();
+  await page.getByLabel("World name").fill("Roamer");
+  await page.getByLabel("World seed").fill("7777");
+  await page.getByRole("button", { name: "Create World" }).click();
+  await waitForGame(page);
+}
+
+/** Puts a Stone block in mid-air: nothing generates there, so finding it later can only come from the save. */
+async function placeMarker(page: Page): Promise<{ x: number; y: number; z: number }> {
+  const marker = await page.evaluate(() => {
+    const state = window.__monecraft!.engine.state;
+    const x = Math.floor(state.player.position.x);
+    const z = Math.floor(state.player.position.z);
+    const y = Math.floor(state.player.position.y) + 3;
+    const before = state.world.get(x, y, z);
+    state.blockChanges.set(x, y, z, 3); // 3 = Stone
+    return { x, y, z, before };
+  });
+  expect(marker.before).toBe(0); // was air — nothing was generated up there
+  return marker;
+}
+
+const blockAt = (page: Page, at: { x: number; y: number; z: number }) => page.evaluate((m) => window.__monecraft!.engine.state.world.get(m.x, m.y, m.z), at);
+
 test("a single-player world uploads to the cloud and downloads onto a fresh device", async ({ browser }) => {
   test.setTimeout(180000);
   const errors: string[] = [];
@@ -34,52 +88,8 @@ test("a single-player world uploads to the cloud and downloads onto a fresh devi
     const page = await context.newPage();
     watchErrors(page, errors);
 
-    // Seed a profile for the local-worlds half of the journey (sign-in itself
-    // starts at the welcome gate — no local profile needed for it).
-    await page.addInitScript(() => {
-      if (!localStorage.getItem("minecraft_profiles_v1")) {
-        localStorage.setItem(
-          "minecraft_profiles_v1",
-          JSON.stringify({ version: 1, profiles: [{ id: "cloud-profile", name: "Cloudy", skinId: "default", createdAt: 1 }], activeProfileId: "cloud-profile" })
-        );
-      }
-    });
-    await page.goto("/");
-
-    // ── register an account, then reach the local menus through the door ────
-    // Unique per attempt: the pglite webServer keeps its data across retries
-    // within one run, and a re-registered email fails with "already exists".
-    await page.getByRole("button", { name: "Sign in", exact: true }).click();
-    await page.getByRole("button", { name: "I need an account" }).click();
-    await page.getByLabel("Email").fill(`cloudy-${Date.now().toString(36)}@example.com`);
-    await page.getByLabel("Display name").fill("Cloudy");
-    await page.getByLabel("Password").fill("hunter2hunter2");
-    await page.getByRole("button", { name: "Create account" }).click();
-
-    // Signing in flips the menu to the account home; cloud saves live with the
-    // LOCAL worlds, one local-worlds footer link away.
-    await expect(page.getByText("Online Profiles")).toBeVisible({ timeout: 15000 });
-    await page.getByTestId("play-locally").click();
-    await page.getByTestId("profile-cloud-profile").click();
-
-    await page.getByTestId("new-world").click();
-    await page.getByLabel("World name").fill("Roamer");
-    await page.getByLabel("World seed").fill("7777");
-    await page.getByRole("button", { name: "Create World" }).click();
-    await waitForGame(page);
-
-    // ── a distinctive edit: a Stone block placed in mid-air (nothing generates
-    // there, so finding it after a round-trip can only come from the save diff) ──
-    const marker = await page.evaluate(() => {
-      const state = window.__monecraft!.engine.state;
-      const x = Math.floor(state.player.position.x);
-      const z = Math.floor(state.player.position.z);
-      const y = Math.floor(state.player.position.y) + 3;
-      const before = state.world.get(x, y, z);
-      state.blockChanges.set(x, y, z, 3); // 3 = Stone
-      return { x, y, z, before };
-    });
-    expect(marker.before).toBe(0); // was air — nothing was generated up there
+    await intoNewLocalWorld(page);
+    const marker = await placeMarker(page);
 
     // Save & Quit writes the local save (with the edit) and returns to the list.
     await page.keyboard.press("Escape");
@@ -115,11 +125,78 @@ test("a single-player world uploads to the cloud and downloads onto a fresh devi
     await page.getByTestId(`cloud-world-${cloudId}`).click();
     await waitForGame(page);
 
-    const after = await page.evaluate((m) => window.__monecraft!.engine.state.world.get(m.x, m.y, m.z), marker);
-    expect(after, "the Stone block placed before upload survived the cloud round-trip").toBe(3);
+    expect(await blockAt(page, marker), "the Stone block placed before upload survived the cloud round-trip").toBe(3);
 
     expect(errors, "no console/page errors during the test").toEqual([]);
   } finally {
     await context.close(); // always close the manually-created context, even on a failed assertion
+  }
+});
+
+/**
+ * The account has stored the old world's last upload, but the browser hasn't
+ * heard so yet: to the open that follows the reset, the account looks ahead.
+ * What tells it apart from another device's save is its stamp (SaveData.origin),
+ * which has to come back from the real server and out of the real IndexedDB.
+ */
+test("a world reset while its last upload is unanswered stays reset", async ({ browser }) => {
+  test.setTimeout(180000);
+  const errors: string[] = [];
+  const context = await browser.newContext();
+  try {
+    const page = await context.newPage();
+    watchErrors(page, errors);
+    await intoNewLocalWorld(page);
+    await page.keyboard.press("Escape");
+    await page.getByRole("button", { name: "Save & Quit to Worlds" }).click();
+    await page.getByRole("button", { name: "Upload to cloud" }).click();
+    await expect(page.getByText(/Synced/)).toBeVisible({ timeout: 15000 });
+
+    // From here on the server gets every upload at once, and the first one's answer waits.
+    let answer = () => {};
+    const answerable = new Promise<void>((resolve) => (answer = resolve));
+    const stored: number[] = [];
+    await page.route("**/api/worlds/*/save", async (route) => {
+      if (route.request().method() !== "PUT") return route.continue();
+      const response = await route.fetch();
+      stored.push(response.status());
+      if (stored.length === 1) await answerable;
+      await route.fulfill({ response }).catch(() => {}); // the page has stopped waiting for that one
+    });
+
+    await page.getByText("Roamer").click();
+    await waitForGame(page);
+    const marker = await placeMarker(page);
+    await page.keyboard.press("Escape");
+    await page.getByRole("button", { name: "Save Game" }).click();
+    await expect.poll(() => stored, { timeout: 15000 }).toEqual([200]);
+
+    // Both clicks in one go: half a second later the new world would be running,
+    // and leaving that one writes a save of its own.
+    await page.getByRole("button", { name: "Reset World" }).click();
+    await page.evaluate(() => {
+      const press = (label: string) => [...document.querySelectorAll("button")].find((button) => button.textContent === label)!.click();
+      press("Confirm Reset");
+      press("Save & Quit to Worlds");
+    });
+
+    await page.getByText("Roamer").click();
+    await waitForGame(page);
+    expect(await blockAt(page, marker), "the old world didn't come back").toBe(0);
+
+    // Having seen the old world there, the new one goes up on top of it, although
+    // that upload still hasn't been answered.
+    await page.keyboard.press("Escape");
+    await page.getByRole("button", { name: "Save & Quit to Worlds" }).click();
+    await expect.poll(() => stored.length, { timeout: 15000 }).toBeGreaterThan(1);
+    expect(new Set(stored)).toEqual(new Set([200])); // a refusal would mean the device took itself for another
+    answer();
+    await page.getByText("Roamer").click();
+    await waitForGame(page);
+    expect(await blockAt(page, marker)).toBe(0);
+
+    expect(errors, "no console/page errors during the test").toEqual([]);
+  } finally {
+    await context.close();
   }
 });

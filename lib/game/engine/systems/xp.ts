@@ -47,7 +47,7 @@ export function awardXp(player: PlayerState, amount: number, emit: EmitGameEvent
   if (slots !== player.inventory) player.inventory = slots;
   if (equipped !== player.equippedArmor) player.equippedArmor = equipped;
   player.xp += xpLeft;
-  emit({ type: "xpGained", amount });
+  emit({ type: "xpGained", amount }, player.id); // a burning mob or a won raid pays out in nobody's turn
 }
 
 /** Spends whole levels when affordable; returns true on success, false (unchanged) if too poor. */

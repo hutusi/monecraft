@@ -2,15 +2,13 @@ import type { AttributedGameEvent, PlayerId } from "@/lib/game/engine/state";
 import { ITEM_DEF_BY_ID } from "@/lib/game/items";
 import type { DimensionId } from "@/lib/game/types";
 
-/** What the shell does about an event, besides handing it to the renderer and the audio. */
+/** What the shell does about an event, besides handing it to the renderer and the audio. Freeing the cursor isn't here: see screenWatch.ts. */
 export type EventFeedback = {
   /** A message for the player, shown for `toastMs` (the toaster's default when absent). */
   toast?: string;
   toastMs?: number;
   /** Drop every held key, so nothing keeps walking or mining into what comes next. */
   clearKeys?: boolean;
-  /** Leave gameplay capture: there is something on screen to click. */
-  freeCursor?: boolean;
   /** Swing the arm in first person. */
   swing?: boolean;
 };
@@ -19,8 +17,6 @@ export type EventFeedback = {
 export type Viewer = { readonly playerId: PlayerId; playerName(id: PlayerId): string };
 
 const NOTHING: EventFeedback = {};
-/** A panel or an end-of-game screen came up without a key press to free the cursor for it. */
-const PANEL_UP: EventFeedback = { clearKeys: true, freeCursor: true };
 
 const SLEEP_DENIED = { daylight: "You can only sleep at night", dimension: "You can't sleep here", hostiles: "Monsters are nearby" } as const;
 
@@ -30,14 +26,6 @@ const ownTrip = (target: DimensionId): EventFeedback => ({ toast: target === "ne
 /** Pure: the same event always asks for the same thing. Events not listed are for the eyes and ears only. */
 export function eventFeedback(event: AttributedGameEvent, viewer: Viewer | null): EventFeedback {
   switch (event.type) {
-    // The pause command ignores the first three, so losing the lock doesn't open the menu
-    // on top. The other two were opened with a click; the inventory key frees the cursor itself.
-    case "died":
-    case "gameOver":
-    case "bossDefeated":
-    case "openedStation":
-    case "openedContainer":
-      return PANEL_UP;
     case "respawned":
       return { clearKeys: true };
     case "attackSwung":

@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useReducer } from "react";
+import { useEffect, useReducer, useState } from "react";
 import ActiveEffects from "@/components/game/ActiveEffects";
 import BossHealthBar from "@/components/game/BossHealthBar";
 import DeathScreen from "@/components/game/DeathScreen";
@@ -69,6 +69,9 @@ export default function MinecraftGame({ world, profile, initialSave, online, onQ
   } = useMinecraftGame({ world, profile, initialSave, online, onReloadWorld, onFirstFrame });
   const { inventory, selectedSlot, gameMode, hardcore, inventoryOpen, advancementsOpen, paused, respawnSeconds, gameOver, victory, sleeping } = snapshot;
 
+  // The run stays over; the screen that says so can be put away to look around.
+  const [spectating, setSpectating] = useState(false);
+
   useEffect(() => {
     installUiTiles();
   }, []);
@@ -112,8 +115,9 @@ export default function MinecraftGame({ world, profile, initialSave, online, onQ
   if (crash) return <GameCrashed rewinds={crash.rewinds} onReload={online ? undefined : onReloadWorld} onQuitToWorlds={onQuitToWorlds} />;
 
   const showClickHint = !locked && !paused && !inventoryOpen && !advancementsOpen && respawnSeconds === 0;
+  const showGameOver = gameOver && !spectating;
   const showTouchControls =
-    touchControls !== null && locked && !paused && !inventoryOpen && !advancementsOpen && respawnSeconds === 0 && !gameOver && !victory && !sleeping;
+    touchControls !== null && locked && !paused && !inventoryOpen && !advancementsOpen && respawnSeconds === 0 && !showGameOver && !victory && !sleeping;
   const heldSlot = inventory[selectedSlot];
   const showEat = Boolean(heldSlot && heldSlot.count > 0 && (heldSlot.hunger != null || heldSlot.effect != null));
 
@@ -238,12 +242,19 @@ export default function MinecraftGame({ world, profile, initialSave, online, onQ
 
       <GameOverScreen
         show={gameOver}
+        minimized={spectating}
+        onMinimize={setSpectating}
+        shared={online !== undefined}
         onQuitToWorlds={onQuitToWorlds}
-        onDeleteWorld={() => {
-          // The shell deletes the world; the teardown save must not recreate it.
-          saves.hold();
-          onDeleteWorld();
-        }}
+        onDeleteWorld={
+          online?.role === "member"
+            ? null
+            : () => {
+                // The shell deletes the world; the teardown save must not recreate it.
+                saves.hold();
+                onDeleteWorld();
+              }
+        }
       />
 
       <SleepOverlay sleeping={sleeping} />

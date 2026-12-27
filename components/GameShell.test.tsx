@@ -82,6 +82,22 @@ describe("opening a cloud-linked world", () => {
     expect(requests).toEqual(["GET /api/worlds/c1/save"]);
   });
 
+  for (const { what, number, asks } of [
+    { what: "the newest save here, it plays on from that without asking", number: 9, asks: [] },
+    { what: "an older save here than the last one made, it asks the cloud, which may have that", number: 5, asks: ["GET /api/worlds/c1/save"] }
+  ]) {
+    test(`resumed after a reload with ${what}`, async () => {
+      localStorage.setItem("minecraft_cloud_copy_w1", JSON.stringify({ id: "me", branch: 0, from: 0, last: 9, synced: 0, reset: 0 }));
+      writeSessionPointer({ profileId: "p1", worldId: "w1" });
+      const local = { seed: 1, origin: { copy: "me", branch: 0, number } } as SaveData;
+      for (let time = 0; time < 1 + asks.length; time += 1) read.mockResolvedValueOnce(local);
+      read.mockRejectedValue(new Error("enough")); // the game itself needn't boot
+      render(<GameShell />);
+      await screen.findByRole("alert");
+      expect(requests).toEqual(asks);
+    });
+  }
+
   test("when neither save is known to be newer, the player's pick is the one that opens", async () => {
     localStorage.removeItem("minecraft_cloud_rev_w1"); // synced by a version that kept no revision
     openThenStop();

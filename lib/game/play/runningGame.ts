@@ -13,6 +13,7 @@ import type { NetworkSession } from "@/lib/net/NetworkSession";
 import { eventFeedback } from "./eventFeedback";
 import { startFrameLoop, type Crash } from "./frameLoop";
 import type { WorldPersistence } from "./persistence";
+import { createScreenWatch } from "./screenWatch";
 import type { Toaster } from "./toaster";
 
 /** The player's own preferences, as they were when the game started; the setters below follow changes. */
@@ -145,7 +146,6 @@ export function startGame(args: {
   const present = (event: AttributedGameEvent) => {
     const feedback = eventFeedback(event, online);
     if (feedback.clearKeys) input.clearKeys();
-    if (feedback.freeCursor) input.release();
     if (feedback.swing) renderer.triggerSwing();
     // Hardcore permadeath is permanent — persist it now so closing the tab right
     // after death still reloads the dead world spectating (not a fresh run).
@@ -158,8 +158,16 @@ export function startGame(args: {
     audio.handleEvent(event);
   };
 
+  // The pause command knows the same screens, so losing the lock to one of them
+  // doesn't open the menu on top.
+  const watchScreens = createScreenWatch(() => {
+    input.clearKeys();
+    input.release();
+  });
+
   let minimap: MinimapRenderer | null = null;
   const draw = (nowMs: number, seconds: number) => {
+    watchScreens(engine.state);
     if (!minimap) {
       const parent = args.minimapParent();
       if (parent) minimap = createMinimapRenderer(parent);

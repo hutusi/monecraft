@@ -142,12 +142,43 @@ save) and several fire together — backgrounding a phone raises both
 (`lib/game/cloudPushQueue.ts`): one upload in flight, the newest snapshot
 queued behind it, superseded snapshots dropped. Unqueued, they raced with the
 same base revision and the loser's 409 latched sync off — a device switching
-off its own sync by conflicting with itself. The snapshot is serialized when a
+off its own sync by conflicting with itself. There is one queue per local copy,
+not per mounted game: leaving a world and coming back starts a new game while the
+old one's last upload may still be waiting, and that must not go up after a newer
+one. An upload counts as failed after `UPLOAD_TIMEOUT_MS` (2 minutes), or as soon as
+an open finds that the account has moved past the save it goes on top of, so one
+that is never answered doesn't hold up the rest. The snapshot is serialized when a
 push is _requested_, not when it runs, so the unload flush uploads the state as
-of the unload. The reconcile's `commitCursor()` is likewise the caller's to
-call **after** the local write commits: the cursor claims this device HOLDS
-that save, so advancing it past a failed write would make every later open
-read the remote as "not ahead" and refuse to adopt it.
+of the unload.
+
+**Every save says where it belongs.** An upload can be stored without this device
+hearing of it (a dropped line, a closed tab), and a save can reach the account but
+not a full disk. So neither the cursor nor the disk alone can tell which of two saves
+is newer, or whether the account's is ours at all. Instead, each save of a linked
+world is stamped before it is written anywhere: `origin` holds the local copy's id
+and a number that goes up ([save-format.md](save-format.md)). The disk and the
+account get the same stamp, and `lib/game/cloudCopy.ts` compares them:
+
+- **Same copy, higher number wins**, wherever it is. If the account has our own
+  newer save, because the disk refused it, it is opened rather than overwritten.
+- **A save that is no longer the copy's newest isn't uploaded.** A newer save, a
+  reset, and taking over the account's save each take a number, so whatever was still
+  waiting before them is out of date.
+- **A 409 against our own older upload is no conflict.** `push` looks at what the
+  account has, and goes on top of it.
+- **Numbers only order saves that grew from each other.** Going on from a save that
+  isn't the copy's newest (that one never reached the disk, and the account couldn't be
+  asked), or from one taken over, starts a new `branch`. When the account has a save of
+  another branch that isn't part of what is here, the player is asked, as below.
+
+The copy's id, its newest number, its branch and its last reset are in localStorage
+(`minecraft_cloud_copy_<scope>`) next to the cursor. When there is no room for them, the
+tab remembers them for as long as it is open. The next tab has only what was stored, plus
+the stamps on the saves themselves, and numbers come from the clock so that it doesn't
+give one twice. What does get lost with the tab then is a reset or a new branch: the old
+world can come back from the account, or an older save pass for a newer one. And
+`commitCursor()` has to wait until the local write commits, since a cursor moved past
+a failed write would make every later open read the remote as "not ahead".
 
 **Only `getSaveBlob` reads the blob.** Every other query in `worldsService.ts` selects
 `worldColumns`, the table's columns minus `saveBlob`: a bare `select()` on `worlds`
@@ -196,6 +227,23 @@ state, and it shouldn't trust the row on the far side.
   the remote is adopted only when it advanced past this device's sync cursor,
   so a world you played offline keeps its newer local progress instead of being
   overwritten by an older cloud copy. Reuses GameShell's "Opening…" gate.
+  With no local save at all, the cloud's is adopted whatever the cursor says.
+  A remote with this copy's own stamp is compared by its number instead, so an upload
+  whose answer never arrived isn't taken for another device's save. If neither save
+  contains the other, or nothing can tell, the player chooses.
+- **Page reload** — a local world being played resumes from this device's save without
+  asking the account, but only if that is the copy's newest (`canResume`). If the disk
+  refused a later one, the account may have the only copy of it, so the world opens
+  like from the menu.
+- **Reset** — deletes the local save; the cloud keeps the old world until the new
+  one's first upload. So that reopening in between doesn't bring the old one back,
+  the reset takes a number too (`markReset`), and until the account has a save with a
+  higher one, the world opens as if it had a local save: fresh, also offline, unless
+  another device has saved since. An upload of the old world that was already under way
+  has a lower number, so the reset stands whenever its answer comes, or if it never
+  does, and one that hadn't left yet is dropped. If the local save can't be deleted,
+  the number is taken back and everything is as before, also when the player has left
+  the world by then; a save whose upload was dropped meanwhile is uploaded again.
 - **Save** — `lib/game/play/persistence.ts` mirrors each local autosave/quit up to the
   cloud when the world is `cloudId`-linked and the player is signed in
   (fire-and-forget so the fetch survives the unmount).

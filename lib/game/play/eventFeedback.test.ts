@@ -5,18 +5,7 @@ import { eventFeedback, type Viewer } from "./eventFeedback";
 const friendly: Viewer = { playerId: "me", playerName: (id) => (id === "friend" ? "Robin" : id) };
 
 describe("what the shell does about an event", () => {
-  test("anything that puts a clickable panel up frees the cursor and drops the keys", () => {
-    const events: AttributedGameEvent[] = [
-      { type: "died" },
-      { type: "gameOver" },
-      { type: "bossDefeated", x: 0, y: 0, z: 0 },
-      { type: "openedStation", station: "furnace" },
-      { type: "openedContainer" }
-    ];
-    for (const event of events) expect(eventFeedback(event, null)).toEqual({ clearKeys: true, freeCursor: true });
-  });
-
-  test("respawning drops the keys but leaves the cursor where it is", () => {
+  test("respawning drops the keys", () => {
     expect(eventFeedback({ type: "respawned" }, null)).toEqual({ clearKeys: true });
   });
 

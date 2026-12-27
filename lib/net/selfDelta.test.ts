@@ -33,6 +33,7 @@ describe("the self delta", () => {
     there.oxygen = 5;
     there.xp = 42;
     there.isDead = true;
+    there.gameOver = true;
     there.respawnTimer = 3;
     there.gameMode = "adventure";
     there.sleeping = true;
@@ -54,6 +55,7 @@ describe("the self delta", () => {
       "oxygen",
       "xp",
       "isDead",
+      "gameOver",
       "respawnTimer",
       "gameMode",
       "sleeping",
@@ -114,6 +116,26 @@ describe("the self delta", () => {
     expect(tick()).toMatchObject({ mountedVehicleId: null, x: 9 });
     there.position.x = 10; // on foot again: their own client moves them
     expect(tick()).toBeNull();
+  });
+
+  test("on foot, being told everything again moves nobody", () => {
+    tick();
+    here.position.set(8.3, 61, 8);
+    here.velocity.y = 5;
+    sent.clear();
+    tick();
+    expect(here.position).toMatchObject({ x: 8.3, y: 61, z: 8 });
+    expect(here.velocity.y).toBe(5);
+  });
+
+  test("a rider who got off in a lost frame still lands where the server put them", () => {
+    there.mountedVehicleId = 3;
+    tick();
+    there.mountedVehicleId = null;
+    there.position.x = 9;
+    sent.clear();
+    tick();
+    expect(here).toMatchObject({ mountedVehicleId: null, position: { x: 9 } });
   });
 
   test("a game mode this client doesn't know is ignored", () => {

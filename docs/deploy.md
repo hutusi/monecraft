@@ -145,6 +145,12 @@ bundle at build time**, so it must be set in the Vercel project **before** the
 build runs, or online play ships pointing at nothing (single-player still works).
 Set all five in Vercel before the first deploy, then double-check them.
 
+Hosting the web app somewhere other than Vercel, even just the single-player
+game: set `BETTER_AUTH_URL` to its public address when you build. Without it the
+images in link previews point to `http://localhost:3000`, because only on Vercel
+can the build find out its own address (from the system environment variables, which
+a project exposes unless you turn that off).
+
 > **Ordering / chicken-and-egg:** `BETTER_AUTH_URL` is your Vercel origin and
 > `NEXT_PUBLIC_GAME_SERVER_URL` is your Fly origin, so each side wants the other's
 > URL. Both hostnames are predictable (`<project>.vercel.app`,

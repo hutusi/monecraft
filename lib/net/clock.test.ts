@@ -40,6 +40,18 @@ describe("clock sync", () => {
     expect(Math.abs(estimate - (15_000 + TRUE_OFFSET))).toBeLessThan(25);
   });
 
+  test("after a reset, one pong is enough to follow a server that started over", () => {
+    const clock = createClockSync();
+    for (let i = 0; i < 16; i += 1) pong(clock, 960 + i * 1000, 40, 40);
+    clock.estimatedServerTimeMs(16_040);
+    clock.reset();
+    expect(clock.ready()).toBe(false);
+    clock.onPong(17_000, 17_200, 2); // slower than anything it remembered, so the old server would have won
+    expect(clock.ready()).toBe(true);
+    expect(clock.rttMs()).toBe(200);
+    expect(clock.estimatedServerTimeMs(17_200)).toBe(200);
+  });
+
   test("a small target change slews at OFFSET_SLEW_MS_PER_SEC, not instantly", () => {
     const clock = createClockSync();
     pong(clock, 950, 50, 50); // rtt 100 → applied offset 48_000

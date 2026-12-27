@@ -27,7 +27,7 @@ function sampleSave(seed: number): SaveData {
  * Map-backed AsyncKv (the async sibling of the repo's Storage fakes). `gate`
  * lets a test hold get/put/delete in flight to probe queue ordering.
  */
-function createFakeKv(options: { failPuts?: boolean; unavailable?: boolean } = {}) {
+function createFakeKv(options: { failPuts?: boolean; failDeletes?: boolean; unavailable?: boolean } = {}) {
   const data = new Map<string, unknown>();
   const putLog: string[] = [];
   let gate: Promise<void> = Promise.resolve();
@@ -45,6 +45,7 @@ function createFakeKv(options: { failPuts?: boolean; unavailable?: boolean } = {
     },
     delete: async (key) => {
       await gate;
+      if (options.failDeletes) throw new Error("delete failed");
       data.delete(key);
     },
     tryPutSync: (key, value) => {
@@ -120,6 +121,19 @@ describe("worldSaveStore", () => {
     expect(await store.read("w1")).toBeNull();
     expect(data.has("w1")).toBe(false);
     expect(storage.getItem(worldSaveKey("w1"))).toBeNull();
+  });
+
+  test("a remove that fails takes nothing away, not even what the disk had refused", async () => {
+    const options = { failPuts: false, failDeletes: true };
+    const store = createWorldSaveStore({ kv: createFakeKv(options).kv, storage: memoryStorage() });
+    await store.write("w1", sampleSave(1));
+    await expect(store.remove("w1")).rejects.toThrow("delete failed");
+    expect(await store.read("w1")).toEqual(sampleSave(1));
+    options.failPuts = true;
+    await expect(store.write("w1", sampleSave(2))).rejects.toThrow("put failed");
+    options.failPuts = false;
+    await expect(store.remove("w1")).rejects.toThrow("delete failed");
+    expect(await store.read("w1")).toEqual(sampleSave(2));
   });
 
   describe("lazy migration on read", () => {

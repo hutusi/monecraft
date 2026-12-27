@@ -148,6 +148,10 @@ is over — the world becomes a **dead world** you can only spectate: a free cam
 that flies through everything while a **Game Over** screen offers to _Spectate_
 (roam your dead world), go _Back to Worlds_, or _Delete World_. Reloading a dead
 world drops you back into that same spectating state; it can never be played again.
+In an **online** hardcore world each player has their own one life. When yours ends
+you get the same Game Over screen and may spectate, while the others play on; only
+the world's owner can delete it from there.
+
 Choose Hardcore knowing every fall, creeper, and empty hunger bar could be the last.
 
 ## Survival
@@ -711,7 +715,8 @@ spread of arrows** at range, and **summons skeletons and zombies** to wear you
 down. It ignores daylight, so you can fight it whenever you like — open ground
 helps you kite it with the bow.
 
-Beat it and you **win**: a victory screen appears, and it drops a **Dragon Heart**.
+Beat it and you **win**: a victory screen appears (online, for everyone in that
+dimension), and it drops a **Dragon Heart**.
 Craft that into the **Dragon Sword** — the strongest weapon in the game (60 attack).
 You keep playing afterward, and another totem summons the boss again.
 

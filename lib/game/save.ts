@@ -26,6 +26,7 @@ import type {
   SaveDataV15,
   SaveDataV16,
   SaveDataV17,
+  SaveOrigin,
   SavedPlayer,
   SavedContainer,
   SavedEffect,
@@ -514,10 +515,23 @@ export function parseSave(value: unknown): SaveData | null {
     if (migrated.version !== SAVE_VERSION) return null;
     const players = sanitizePlayers(migrated.players);
     if (!players) return null;
-    return { ...migrated, players, changes: sanitizeChanges(migrated.changes), dimensions: sanitizeDimensions(migrated.dimensions) };
+    return {
+      ...migrated,
+      players,
+      changes: sanitizeChanges(migrated.changes),
+      dimensions: sanitizeDimensions(migrated.dimensions),
+      origin: sanitizeOrigin(migrated.origin)
+    };
   } catch {
     return null;
   }
+}
+
+/** All of it or nothing: half a stamp would order saves wrongly. */
+function sanitizeOrigin(value: unknown): SaveOrigin | undefined {
+  const origin = value as Partial<SaveOrigin> | null | undefined;
+  if (typeof origin?.copy !== "string" || !Number.isSafeInteger(origin.branch) || !Number.isSafeInteger(origin.number)) return undefined;
+  return { copy: origin.copy, branch: origin.branch!, number: origin.number! };
 }
 
 // Storage is injectable so save logic can be tested without a browser.

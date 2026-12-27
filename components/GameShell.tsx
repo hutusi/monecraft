@@ -15,7 +15,7 @@ import ProfileSelect from "@/components/menu/ProfileSelect";
 import WelcomeScreen from "@/components/menu/WelcomeScreen";
 import WorldSelect from "@/components/menu/WorldSelect";
 import { readSessionPointer, writeSessionPointer } from "@/lib/game/activeSession";
-import { reconcileCloudSave, replaceWithCloudCopy, type BlockedOpen } from "@/lib/game/cloudReconcile";
+import { canResume, reconcileCloudSave, replaceWithCloudCopy, type BlockedOpen } from "@/lib/game/cloudReconcile";
 import { migrateLegacySave } from "@/lib/game/legacyMigration";
 import { getProfile, setActiveProfile } from "@/lib/game/profiles";
 import { createWorld, deleteWorld, getWorld, readWorlds, touchWorld } from "@/lib/game/worlds";
@@ -175,13 +175,8 @@ export default function GameShell() {
       // quitting should walk back out through them, even for a signed-in
       // account, not jump abruptly to the account home.
       setBrowsingLocal(true);
-      // Normally a reload trusts what's on this device. But a cloud-linked world
-      // with nothing here (its download never landed), or nothing readable, has
-      // its save in the account, so it must go through the reconcile instead of
-      // booting empty.
-      const missing = world.cloudId !== undefined && (await worldSaves.read(world.id).catch(() => null)) === null;
-      if (missing) await openWorld(pointer.profileId, pointer.worldId);
-      else setScreen({ name: "play", profileId: pointer.profileId, worldId: pointer.worldId });
+      if (world.cloudId === undefined || (await canResume(world.id))) setScreen({ name: "play", profileId: pointer.profileId, worldId: pointer.worldId });
+      else await openWorld(pointer.profileId, pointer.worldId);
     };
     // Microtask hop keeps this off the synchronous effect path (cascading-render lint).
     queueMicrotask(() => void resume().finally(() => setReady(true)));
@@ -302,7 +297,7 @@ export default function GameShell() {
             onQuitToWorlds={() => setScreen(backToWorlds)}
             onDeleteWorld={() => {
               // Hardcore game-over: actually delete the shared world on the server
-              // (owner-gated; a member just leaves), then return to the list.
+              // (only its owner is offered this), then return to the list.
               void deleteOnlineWorld(screen.world.id);
               setScreen(backToWorlds);
             }}

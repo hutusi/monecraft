@@ -93,6 +93,10 @@ in between would be in neither.)
   and prune by absence; one trailing empty `prj` clears the last one), the day
   clock every second, and `self`: the private, server-authoritative delta of
   YOUR state (inventory/hearts/hunger/xp/effects/…), sent only on change.
+  `gameOver` is in it, so the end of a hardcore run also shows after a rejoin.
+  The boss's victory screen isn't: the client puts it up on `bossDefeated`, and
+  `dismissVictory` stays local, so each player closes their own. The server
+  repeats that one event in the next frame for a client whose frame it dropped.
 - `mobsKeyframe` every 5s (drift correction), `playerJoined`/`playerLeft`,
   `container` (what is in the recipient's open chest, see **Panels**), `chat`, `pong`, `forcePose`.
 
@@ -105,7 +109,10 @@ position (`tickVehicles` drives it from their input intents), so the pose
 stream is rejected without a `forcePose` correction, and the `SelfDelta`
 carries `mountedVehicleId` (on mount/dismount) plus the authoritative `x/y/z`
 (while mounted). The replica adopts that mount state and snaps to the position,
-skipping its own motion integration until it dismounts.
+skipping its own motion integration until it dismounts. A full `self` (after a
+world-sync) also carries a position; the replica takes it only if it was riding
+before the delta or is after it. On foot its own motion stands, and `forcePose`
+corrects a real mismatch.
 
 **Panels.** Using a chest, a station or a villager is decided on the server, so
 the server is what opens the panel: `self.panel` carries
@@ -156,7 +163,9 @@ walks a back-off ladder (`RECONNECT_DELAYS_MS` = 1/2/4/8/8 s), minting a
 **fresh** ticket each rung (the 60 s TTL kills a stale one) and doing a whole
 new `hello` → `welcome` → world-sync — a reconnect is an ordinary join on a
 new socket, not a special frame, so the server's `join` already re-syncs the
-same room in place. The server closes the player's _previous_ socket with
+same room in place. It may be a **new server**, whose tick numbers start again
+at zero, so the client forgets everything timed by the old ones: its clock, the
+attack `view` stamp and the poses it interpolates between. The server closes the player's _previous_ socket with
 `4003` when the new one lands (see the table). `resync` stays the same-socket
 path (a client that's still connected but suspects drift asks for a fresh
 world-sync + keyframe). Fatal closes are not retried; after the ladder is

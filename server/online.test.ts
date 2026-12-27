@@ -3,9 +3,11 @@ import { BlockId } from "@/lib/world";
 import { CHEST_SLOTS, EYE_HEIGHT, MAX_OXYGEN } from "@/lib/game/config";
 import { CONTAINER_SLOT_BASE } from "@/lib/game/engine/commands";
 import { EVENT_SCOPE } from "@/lib/game/engine/eventScope";
+import { startRaid } from "@/lib/game/engine/systems/raid";
 import { pushMob } from "@/lib/game/engine/systems/spawnDirector";
 import { restoreVehicle } from "@/lib/game/engine/systems/vehicles";
 import { ARMOR_SLOTS, createEmptySlot, createSlot, ITEM_DEFS } from "@/lib/game/items";
+import { createScreenWatch } from "@/lib/game/play/screenWatch";
 import { TRADES, tradeProfession } from "@/lib/game/trades";
 import type { InventorySlot } from "@/lib/game/types";
 import { drainEvents, openOnlineRoom, tickRoom, type OnlinePlayer, type OnlineRoom } from "./testSupport";
@@ -317,6 +319,31 @@ describe("whose event it is", () => {
   });
 
   // Filtering goes by the player id, so a personal event without one would still reach everyone.
+  test("the sound of earning XP is only for whoever earned it", async () => {
+    online = await openOnlineRoom();
+    const alice = await online.join("alice", "owner");
+    const bob = await online.join("bob");
+    const { state } = online.room.engine;
+    const heard = () => [alice, bob].map((player) => drainEvents(player).filter((event) => event.type === "xpGained").length);
+    await online.exchange();
+    heard();
+
+    // Alice hit it, but it dies later, of something else.
+    pushMob(state, "zombie", true, 40, 60, 40, () => 0.5);
+    state.mobs.at(-1)!.lastHitByPlayer = "alice";
+    (online.room.engine as unknown as { removeMobAt(index: number): void }).removeMobAt(state.mobs.length - 1);
+    await online.exchange();
+    expect(heard()).toEqual([1, 0]);
+
+    // Everyone is rewarded for a raid, and hears it once.
+    pushMob(state, "villager", false, 40, 60, 40, () => 0.5);
+    expect(startRaid(state, 40, 40)).toBe(true);
+    state.raid!.wavesSpawned = state.raid!.totalWaves;
+    await online.exchange();
+    expect(state.raid).toBeNull();
+    expect(heard()).toEqual([1, 1]);
+  });
+
   test("every personal event of a busy minute names its player", async () => {
     online = await openOnlineRoom();
     const alice = await online.join("alice", "owner");
@@ -440,5 +467,184 @@ describe("someone joining between two ticks", () => {
     const seen = alice.session.engine.state;
     expect(seen.vehicles.map((vehicle) => vehicle.id)).toContain(raft.id);
     expect(seen.mobs.find((each) => each.id === mob.id)!.hp).toBe(1);
+  });
+});
+
+describe("a server restart", () => {
+  /** A server that has been up for an hour: its ticks, and with them its time, are far ahead of a new one's. */
+  async function anHourIn(): Promise<[OnlinePlayer, OnlinePlayer]> {
+    online = await openOnlineRoom();
+    const players: [OnlinePlayer, OnlinePlayer] = [await online.join("alice", "owner"), await online.join("bob")];
+    (online.room as unknown as { tickCount: number }).tickCount = 72_000;
+    await online.exchange(3);
+    return players;
+  }
+
+  test("everyone still sees everyone else move", async () => {
+    const [alice, bob] = await anHourIn();
+    await online.restart();
+    for (const [mover, watcher] of [
+      [alice, bob],
+      [bob, alice]
+    ]) {
+      mover.there.position.x += 4;
+      await online.exchange(12); // friends are drawn up to 450 ms in the past
+      watcher.session.afterFrame(performance.now());
+      expect(watcher.session.engine.state.players.get(mover.id)!.position.x).toBeCloseTo(mover.there.position.x, 1);
+    }
+  });
+
+  // The server rewinds the mobs to the moment the stamp names before it looks for one to hit.
+  test("an attack is stamped with the new server's time", async () => {
+    const [alice] = await anHourIn();
+    const draw = async () => {
+      alice.session.afterFrame(performance.now());
+      await online.exchange();
+    };
+    await draw(); // asks for the time
+    await draw();
+    await online.restart();
+    const views: Array<number | undefined> = [];
+    const handle = online.room.handleMessage.bind(online.room);
+    online.room.handleMessage = (id, message) => {
+      if (message.t === "cmd" && message.cmd.type === "attack") views.push(message.view);
+      return handle(id, message);
+    };
+    alice.session.dispatch({ type: "attack" }); // before it has asked the new server
+    await draw();
+    await draw();
+    alice.session.dispatch({ type: "attack" });
+    await online.exchange();
+    expect(views).toHaveLength(2);
+    expect(views[0]).toBeUndefined();
+    expect(views[1]).toBeLessThan(5000);
+  });
+});
+
+describe("catching up after a dropped frame", () => {
+  test("a chest that opened meanwhile still frees the cursor", async () => {
+    online = await openOnlineRoom();
+    const alice = await online.join("alice", "owner");
+    await standBefore(alice, BlockId.Chest);
+    drainEvents(alice);
+    let freed = 0;
+    const watch = createScreenWatch(() => (freed += 1));
+    watch(alice.session.engine.state);
+    alice.lineFull = true;
+    await rightClick(alice);
+    expect(alice.there.openContainerIndex).not.toBeNull();
+    alice.lineFull = false;
+    await online.exchange(2);
+    expect(drainEvents(alice).map((event) => event.type)).not.toContain("openedContainer"); // that news is gone for good
+    expect(screenOf(alice).container).toHaveLength(CHEST_SLOTS);
+    watch(alice.session.engine.state);
+    expect(freed).toBe(1);
+  });
+
+  test("a jump goes on where it was", async () => {
+    online = await openOnlineRoom();
+    const alice = await online.join("alice", "owner");
+    await online.exchange();
+    alice.here.position.x += 0.3; // a step the server hasn't heard of yet
+    alice.here.velocity.y = 5;
+    const { x, y } = alice.here.position;
+    alice.lineFull = true;
+    await online.exchange();
+    alice.there.xp = 7;
+    alice.lineFull = false;
+    await online.exchange(2);
+    expect(alice.here.xp).toBe(7); // they did catch up
+    expect(alice.here.position).toMatchObject({ x, y });
+    expect(alice.here.velocity.y).toBe(5);
+  });
+});
+
+describe("a whole ride within dropped frames", () => {
+  // Their client never heard of it, so nothing tells it to go where they got off.
+  for (const blocks of [3, 30]) {
+    test(`leaves nobody in two places (${blocks} blocks)`, async () => {
+      online = await openOnlineRoom();
+      const alice = await online.join("alice", "owner");
+      let now = performance.now();
+      const draw = async () => {
+        alice.session.afterFrame((now += 50)); // says where it has them
+        await online.exchange();
+      };
+      await draw();
+      alice.lineFull = true;
+      alice.there.mountedVehicleId = 77;
+      alice.there.position.x += blocks;
+      for (let i = 0; i < 10; i += 1) await draw();
+      alice.there.mountedVehicleId = null;
+      alice.lineFull = false;
+      await draw();
+      expect(alice.here.position.x).toBeCloseTo(alice.there.position.x);
+    });
+  }
+});
+
+describe("the end of a game online", () => {
+  type Inside = { damageEnvironmental(player: unknown, amount: number): void; removeMobAt(index: number): void };
+  const inside = () => online.room.engine as unknown as Inside;
+  /** Losing the cursor pauses the game, unless a screen explains why it went. */
+  const pausesNow = (player: OnlinePlayer) => {
+    player.session.dispatch({ type: "pause" });
+    const { state } = player.session.engine;
+    const { paused } = state;
+    state.paused = false;
+    return paused;
+  };
+
+  test("beating the boss is everyone's victory, and each closes their own screen", async () => {
+    online = await openOnlineRoom();
+    const alice = await online.join("alice", "owner");
+    const bob = await online.join("bob");
+    const { state } = online.room.engine;
+    pushMob(state, "boss", true, 40, 60, 40, () => 0.5);
+    state.mobs.at(-1)!.lastHitByPlayer = "alice";
+    inside().removeMobAt(state.mobs.length - 1);
+    await online.exchange();
+    for (const player of [alice, bob]) {
+      expect(screenOf(player).victory).toBe(true);
+      expect(pausesNow(player)).toBe(false);
+    }
+    alice.session.dispatch({ type: "dismissVictory" });
+    await online.exchange();
+    expect([screenOf(alice).victory, screenOf(bob).victory]).toEqual([false, true]);
+    expect(pausesNow(alice)).toBe(true);
+  });
+
+  test("a player whose frame was dropped just then still gets the victory screen, once", async () => {
+    online = await openOnlineRoom();
+    const alice = await online.join("alice", "owner");
+    const { state } = online.room.engine;
+    pushMob(state, "boss", true, 40, 60, 40, () => 0.5);
+    alice.lineFull = true;
+    inside().removeMobAt(state.mobs.length - 1);
+    await online.exchange();
+    expect(screenOf(alice).victory).toBe(false); // they can't know yet
+    alice.lineFull = false;
+    await online.exchange();
+    expect(screenOf(alice).victory).toBe(true);
+    alice.session.dispatch({ type: "dismissVictory" });
+    await online.exchange(3);
+    expect(screenOf(alice).victory).toBe(false);
+  });
+
+  test("dying in a hardcore world is game over for that player, also after rejoining", async () => {
+    online = await openOnlineRoom({ hardcore: true });
+    const alice = await online.join("alice", "owner");
+    const bob = await online.join("bob");
+    await online.exchange();
+    press(alice); // their inventory is open when it happens
+    inside().damageEnvironmental(alice.there, 99);
+    await online.exchange();
+    expect(screenOf(alice)).toMatchObject({ gameOver: true, gameMode: "spectator", inventoryOpen: false });
+    expect(pausesNow(alice)).toBe(false);
+    expect(screenOf(bob)).toMatchObject({ gameOver: false, gameMode: "survival" });
+
+    const again = await online.join("alice", "owner");
+    await online.exchange();
+    expect(screenOf(again).gameOver).toBe(true);
   });
 });

@@ -1,9 +1,7 @@
 import type { PushResult } from "@/lib/game/cloudSaves";
-import type { SaveData } from "@/lib/game/types";
 
 /**
- * Serializes a cloud-linked world's save uploads: one push in flight, the
- * newest snapshot queued behind it.
+ * One local copy's uploads to the account: one under way, the newest behind it.
  *
  * Six call sites push (autosave, the three unload listeners, hardcore game-over,
  * unmount, manual save) and several fire together — backgrounding a phone raises
@@ -12,51 +10,57 @@ import type { SaveData } from "@/lib/game/types";
  * latches syncing off for the session, a device switched off its own cloud sync
  * by conflicting with ITSELF.
  *
- * Latest-wins: a snapshot queued while a push is in flight replaces any earlier
- * one — they describe the same world, so only the newest is worth sending. Same
- * shape as the save store's per-world write queue (lib/game/saveStore.ts),
- * deliberately: different resource, different failure mode (a 409 latch rather
- * than a retry), so they don't share an implementation.
+ * The queue belongs to the copy, not to a game: leaving a world and coming back
+ * starts a new game while the old one's last upload may still be on its way.
+ *
+ * Latest-wins: a save queued while one is under way replaces any earlier one —
+ * they describe the same world, so only the newest is worth sending. Same shape
+ * as the save store's per-world write queue (lib/game/saveStore.ts), deliberately:
+ * different resource, different failure mode (a 409 latch rather than a retry),
+ * so they don't share an implementation.
  */
-export type CloudPushQueue = {
-  /** Queue a snapshot for upload, replacing any still waiting. */
-  enqueue(save: SaveData, notify: boolean): void;
-  /** Whether a push is in flight or waiting — for tests and diagnostics. */
-  idle(): boolean;
+export type CloudPush = {
+  /** Never rejects. */
+  send(): Promise<PushResult>;
+  /** Whether the player should hear of a conflict. */
+  notify: boolean;
+  /** Called on the game that queued it, which then stops. */
+  onConflict(notify: boolean): void;
 };
 
-export function createCloudPushQueue(deps: {
-  push: (save: SaveData) => Promise<PushResult>;
-  /** Called once when the server rejects a push as stale. `notify` if any coalesced snapshot asked to warn. */
-  onConflict: (notify: boolean) => void;
-  /** Stop draining (the conflict latch) — checked between pushes, so an in-flight one still finishes. */
-  stopped: () => boolean;
-}): CloudPushQueue {
-  let inFlight = false;
-  let pending: { save: SaveData; notify: boolean } | null = null;
+export type CloudPushQueue = { enqueue(push: CloudPush): void };
+
+export function createCloudPushQueue(): CloudPushQueue {
+  let sending = false;
+  let waiting: CloudPush | null = null;
+  const take = () => {
+    const next = waiting;
+    waiting = null;
+    return next;
+  };
 
   const drain = async (): Promise<void> => {
-    if (inFlight) return;
-    inFlight = true;
+    if (sending) return;
+    sending = true;
     try {
-      while (pending && !deps.stopped()) {
-        const { save, notify } = pending;
-        pending = null;
-        if ((await deps.push(save)) === "conflict") deps.onConflict(notify);
+      for (let push = take(); push; push = take()) {
+        if ((await push.send()) !== "conflict") continue;
+        // What waits has the same base, and would be refused as well. Its game is
+        // the one still going, if there are two.
+        const newest = take() ?? push;
+        newest.onConflict(newest.notify || push.notify);
       }
     } finally {
-      inFlight = false;
+      sending = false;
     }
   };
 
   return {
-    enqueue(save, notify) {
-      if (deps.stopped()) return;
-      // `notify` sticks across coalescing: dropping a superseded snapshot must
-      // not drop the warning that it would have carried.
-      pending = { save, notify: notify || (pending?.notify ?? false) };
+    enqueue(push) {
+      // `notify` sticks: dropping a superseded save must not drop the warning
+      // that it would have carried.
+      waiting = { ...push, notify: push.notify || (waiting?.notify ?? false) };
       void drain();
-    },
-    idle: () => !inFlight && pending === null
+    }
   };
 }

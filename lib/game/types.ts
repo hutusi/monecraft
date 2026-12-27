@@ -440,6 +440,12 @@ export type DimensionSection = {
 };
 
 /**
+ * Which local copy of a cloud-linked world made a save, and where in that copy's
+ * order it comes (lib/game/cloudCopy.ts). Only ever compared, never played by.
+ */
+export type SaveOrigin = { copy: string; branch: number; number: number };
+
+/**
  * Current save shape (v18): dimensions. The top-level world fields REMAIN the
  * overworld's (no data moved — the v17→v18 migration is a pure version bump);
  * other dimensions' world halves live under `dimensions`. `worldgenVersion`
@@ -452,4 +458,6 @@ export type SaveData = Omit<SaveDataV17, "version"> & {
   version: 18;
   worldgenVersion?: number;
   dimensions?: { nether?: DimensionSection };
+  /** Cloud-linked single-player worlds only (additive, no version bump). */
+  origin?: SaveOrigin;
 };
