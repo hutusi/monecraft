@@ -1,0 +1,23 @@
+{
+  "cli_version": "0.7.5",
+  "checkpoint_id": "f002be6f5b5e",
+  "session_id": "dd198a6b-0bee-462e-adad-ea73c84c4b4a",
+  "strategy": "manual-commit",
+  "created_at": "2026-12-27T08:41:31.428804Z",
+  "branch": "fix/online-recovery",
+  "checkpoints_count": 1,
+  "files_touched": [],
+  "agent": "Claude Code",
+  "model": "claude-opus-5-6",
+  "turn_id": "21aa27a41f7b",
+  "token_usage": {
+    "input_tokens": 1146,
+    "cache_creation_tokens": 5088043,
+    "cache_read_tokens": 123546856,
+    "output_tokens": 973424,
+    "api_call_count": 527
+  },
+  "session_metrics": {
+    "turn_count": 27
+  }
+}
