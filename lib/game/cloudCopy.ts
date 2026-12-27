@@ -91,7 +91,16 @@ type LocalCopy = {
 const COPY_KEY_PREFIX = "minecraft_cloud_copy_";
 const NONE = -1;
 
+/**
+ * Copies that storage has no room for, as they would read there. A tab that forgot
+ * them would call itself another device with every save, or number two alike. The
+ * next tab has only what was stored, and what the saves themselves say.
+ */
+const unstored = new WeakMap<Storage, Map<string, LocalCopy>>();
+
 function readCopy(localKey: string, storage: Storage): LocalCopy {
+  const kept = unstored.get(storage)?.get(localKey);
+  if (kept) return kept;
   let stored: Partial<Record<keyof LocalCopy, unknown>> = {};
   try {
     stored = (JSON.parse(storage.getItem(COPY_KEY_PREFIX + localKey) ?? "{}") as typeof stored | null) ?? {};
@@ -114,8 +123,11 @@ function updateCopy(localKey: string, change: (copy: LocalCopy) => Partial<Local
   const copy = { ...before, id: before.id || genId(), ...change(before) };
   try {
     storage.setItem(COPY_KEY_PREFIX + localKey, JSON.stringify(copy));
+    unstored.get(storage)?.delete(localKey);
   } catch {
-    // Storage full or blocked: saves go on, and if this copy has no id yet, they are told apart by the cursor alone.
+    // Storage full or blocked: saves go on, and this tab remembers.
+    if (!unstored.has(storage)) unstored.set(storage, new Map());
+    unstored.get(storage)!.set(localKey, copy);
   }
   return copy;
 }
@@ -178,10 +190,10 @@ export function recordSynced(localKey: string, origin: SaveOrigin | undefined, r
   }
 }
 
-/** Whether a stamp could be stored. If not, only the cursor can say what this device holds. */
-export function isNewest(localKey: string, origin: SaveOrigin | undefined, storage: Storage): boolean {
+/** Whether it is stored that this stamp is the newest. If not, only the cursor can tell the next tab what this device holds. */
+export function isStored(localKey: string, origin: SaveOrigin | undefined, storage: Storage): boolean {
   const { id, last } = readCopy(localKey, storage);
-  return origin?.copy === id && origin.number === last;
+  return origin?.copy === id && origin.number === last && !unstored.get(storage)?.has(localKey);
 }
 
 /** What is on this device: a save, nothing because the player just reset the world, or nothing at all. */
@@ -242,15 +254,20 @@ export function keepOver(localKey: string, local: Exclude<LocalSave, null>, revi
   if (revision !== null) writeRevision(localKey, revision, storage);
 }
 
+/** Whether `local` is this copy's newest save. If not, the disk refused one that the account may have. */
+export function hasNewest(localKey: string, local: Exclude<LocalSave, null>, storage: Storage): boolean {
+  const copy = readCopy(localKey, storage);
+  return placeOf(local, copy) >= copy.last;
+}
+
 /**
  * The game is about to go on from `local`. Starts a branch if that isn't this
  * copy's newest save, because the account may have one that `local` doesn't contain.
  */
 export function continueFrom(localKey: string, local: Exclude<LocalSave, null>, storage: Storage): void {
+  if (hasNewest(localKey, local, storage)) return;
   const copy = readCopy(localKey, storage);
-  const here = placeOf(local, copy);
-  if (here >= copy.last) return;
   // What the cursor stands for isn't in it: an upload from here must not pass for a successor.
-  if (copy.synced > here) storage.removeItem(REV_KEY_PREFIX + localKey);
+  if (copy.synced > placeOf(local, copy)) storage.removeItem(REV_KEY_PREFIX + localKey);
   branchFrom(localKey, local, storage);
 }

@@ -152,7 +152,15 @@ export function createWorldPersistence(deps: {
       handover = { looking: false }; // before the delete, or an autosave during it brings the save back
       const takeBack = cloudId ? cloud.markReset(worldId) : null; // before the delete: the tab may close as soon as that is through
       const removed = store.remove(worldId);
-      if (takeBack) removed.catch(takeBack); // the save is still there, whether or not the game is still open by then
+      // The save is still there, whether or not the game is still open by then. Its
+      // upload may have had its turn during the reset, and been dropped. One without
+      // a stamp was never queued, and mustn't be: it wouldn't be known as ours again.
+      const undo = async () => {
+        takeBack?.();
+        const save = await store.read(worldId);
+        if (save?.origin) upload(save, false);
+      };
+      if (takeBack) removed.catch(undo).catch(() => {}); // unreadable: the next save goes up instead
       whenSettled(handover, removed, () => ({ remountIn: 500 }), "Reset failed");
     },
     hold() {

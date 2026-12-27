@@ -56,6 +56,21 @@ export async function reconcileCloudSave(
 }
 
 /**
+ * Whether a page reload can go on from what is on this device without asking the
+ * account. Not if there is nothing here (a download that never landed), nothing
+ * readable, or an older save than this device's newest: the disk refused that one,
+ * so the account may have the only copy, and what is played on from here must not
+ * replace it. Then the world is opened like from the menu, through the reconcile.
+ */
+export async function canResume(
+  localKey: string,
+  { store = worldSaves, cloud = cloudSaves }: { store?: Pick<WorldSaveStore, "read">; cloud?: Pick<CloudSaves, "hasNewest"> } = {}
+): Promise<boolean> {
+  const local = await store.read(localKey).catch(() => null);
+  return local !== null && cloud.hasNewest(localKey, local);
+}
+
+/**
  * Swaps a damaged local copy for the account's. The damaged bytes are kept
  * under a backup key first — they may still be recoverable by hand.
  */

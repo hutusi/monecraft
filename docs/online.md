@@ -172,11 +172,11 @@ account get the same stamp, and `lib/game/cloudCopy.ts` compares them:
   another branch that isn't part of what is here, the player is asked, as below.
 
 The copy's id, its newest number, its branch and its last reset are in localStorage
-(`minecraft_cloud_copy_<scope>`) next to the cursor. Numbers come from the clock, so
-that none is given twice even when there is no room to note the last one. What does
-get lost then is a reset or a new branch: the old world can come back from the
-account, or an older save pass for a newer one. If not even the id could be stored,
-uploads go on and the cursor decides alone, as it does for another device's saves; then
+(`minecraft_cloud_copy_<scope>`) next to the cursor. When there is no room for them, the
+tab remembers them for as long as it is open. The next tab has only what was stored, plus
+the stamps on the saves themselves, and numbers come from the clock so that it doesn't
+give one twice. What does get lost with the tab then is a reset or a new branch: the old
+world can come back from the account, or an older save pass for a newer one. And
 `commitCursor()` has to wait until the local write commits, since a cursor moved past
 a failed write would make every later open read the remote as "not ahead".
 
@@ -230,7 +230,11 @@ state, and it shouldn't trust the row on the far side.
   With no local save at all, the cloud's is adopted whatever the cursor says.
   A remote with this copy's own stamp is compared by its number instead, so an upload
   whose answer never arrived isn't taken for another device's save. If neither save
-  contains the other, the player chooses.
+  contains the other, or nothing can tell, the player chooses.
+- **Page reload** — a local world being played resumes from this device's save without
+  asking the account, but only if that is the copy's newest (`canResume`). If the disk
+  refused a later one, the account may have the only copy of it, so the world opens
+  like from the menu.
 - **Reset** — deletes the local save; the cloud keeps the old world until the new
   one's first upload. So that reopening in between doesn't bring the old one back,
   the reset takes a number too (`markReset`), and until the account has a save with a
@@ -239,7 +243,7 @@ state, and it shouldn't trust the row on the far side.
   has a lower number, so the reset stands whenever its answer comes, or if it never
   does, and one that hadn't left yet is dropped. If the local save can't be deleted,
   the number is taken back and everything is as before, also when the player has left
-  the world by then.
+  the world by then; a save whose upload was dropped meanwhile is uploaded again.
 - **Save** — `lib/game/play/persistence.ts` mirrors each local autosave/quit up to the
   cloud when the world is `cloudId`-linked and the player is signed in
   (fire-and-forget so the fetch survives the unmount).

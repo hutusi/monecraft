@@ -1,6 +1,7 @@
 import {
   continueFrom,
-  isNewest,
+  isStored,
+  hasNewest,
   isOutdated,
   keepOver,
   type LocalSave,
@@ -125,6 +126,8 @@ export type CloudSaves = {
   /** Uploads right away. "conflict" means another device wrote first — pull before retrying. */
   push(cloudWorldId: string, localKey: string, save: SaveData): Promise<PushResult>;
   pull(cloudWorldId: string, localKey: string, local: LocalSave): Promise<PullDecision>;
+  /** Whether what is on this device is this copy's newest save, so that a game can go on from it without asking the account. */
+  hasNewest(localKey: string, local: Exclude<LocalSave, null>): boolean;
   /** Call before a game goes on from what is on this device. */
   continueFrom(localKey: string, local: Exclude<LocalSave, null>): void;
   /** Notes a reset, so that the account's copy doesn't undo it. Returns how to take it back. */
@@ -197,7 +200,7 @@ export function createCloudSaves(deps: { storage?: Storage; timeoutMs?: number }
     const adopt = (): PullDecision => {
       const save = stampTakenOver(localKey, there.save, storage());
       const commitCursor = () => recordSynced(localKey, save.origin, revision, storage());
-      if (isNewest(localKey, save.origin, storage())) commitCursor();
+      if (isStored(localKey, save.origin, storage())) commitCursor();
       return { kind: "adopt", save, commitCursor };
     };
     const conflict = (local: Exclude<LocalSave, null>): PullDecision => {
@@ -289,6 +292,7 @@ export function createCloudSaves(deps: { storage?: Storage; timeoutMs?: number }
       if (upload && there.saveRevision !== null && there.saveRevision > upload.base) upload.abort();
       return decision;
     },
+    hasNewest: (localKey, local) => hasNewest(localKey, local, storage()),
     continueFrom: (localKey, local) => continueFrom(localKey, local, storage()),
     markReset: (localKey) => markReset(localKey, storage()),
     resetStands: (localKey) => resetStands(localKey, storage())

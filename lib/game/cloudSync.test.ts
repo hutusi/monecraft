@@ -1,5 +1,5 @@
-import { afterEach, beforeEach, describe, expect, test } from "bun:test";
-import { reconcileCloudSave } from "@/lib/game/cloudReconcile";
+import { afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test";
+import { canResume, reconcileCloudSave } from "@/lib/game/cloudReconcile";
 import { createCloudSaves, gunzipJson, gzipJson } from "@/lib/game/cloudSaves";
 import type { AsyncKv } from "@/lib/game/idbKv";
 import { createWorldPersistence } from "@/lib/game/play/persistence";
@@ -94,7 +94,17 @@ async function openDevice({ timeoutMs, onStored = () => {} }: { timeoutMs?: numb
   }) as unknown as typeof fetch;
 
   localStorage.setItem(CURSOR, "4");
-  const disk = { records: new Map<string, unknown>([[W, save(73)]]), failing: false };
+  /** `slow`: a delete takes until `go`. */
+  const deleting: Array<() => void> = [];
+  const disk = {
+    records: new Map<string, unknown>([[W, save(73)]]),
+    failing: false,
+    slow: false,
+    async go() {
+      deleting.splice(0).forEach((proceed) => proceed());
+      await settle();
+    }
+  };
   const attempt = (work: () => void) => {
     if (disk.failing) throw new Error("disk full");
     work();
@@ -103,7 +113,10 @@ async function openDevice({ timeoutMs, onStored = () => {} }: { timeoutMs?: numb
     ready: async () => true,
     get: async (key) => disk.records.get(key),
     put: async (key, value) => attempt(() => disk.records.set(key, structuredClone(value))),
-    delete: async (key) => attempt(() => disk.records.delete(key)),
+    async delete(key) {
+      if (disk.slow) await new Promise<void>((proceed) => deleting.push(proceed));
+      attempt(() => disk.records.delete(key));
+    },
     tryPutSync(key, value) {
       if (!disk.failing) disk.records.set(key, structuredClone(value));
       return true; // begun; nobody is left to hear how it ended
@@ -112,17 +125,18 @@ async function openDevice({ timeoutMs, onStored = () => {} }: { timeoutMs?: numb
 
   /** localStorage, which can refuse to note where a save belongs. */
   const notes = { failing: false };
-  const storage = {
-    getItem: (key: string) => localStorage.getItem(key),
-    removeItem: (key: string) => localStorage.removeItem(key),
-    setItem(key: string, value: string) {
-      if (notes.failing && key === COPY) throw new DOMException("full", "QuotaExceededError");
-      localStorage.setItem(key, value);
-    }
-  } as Storage;
+  const openStorage = () =>
+    ({
+      getItem: (key: string) => localStorage.getItem(key),
+      removeItem: (key: string) => localStorage.removeItem(key),
+      setItem(key: string, value: string) {
+        if (notes.failing && key === COPY) throw new DOMException("full", "QuotaExceededError");
+        localStorage.setItem(key, value);
+      }
+    }) as Storage;
 
   /** All that is lost with a browser tab. */
-  const newTab = () => ({ store: createWorldSaveStore({ kv }), cloud: createCloudSaves({ storage, timeoutMs }) });
+  const newTab = () => ({ store: createWorldSaveStore({ kv }), cloud: createCloudSaves({ storage: openStorage(), timeoutMs }) });
   let tab = newTab();
 
   /** A game on this world, starting with this much XP. */
@@ -181,6 +195,12 @@ async function openDevice({ timeoutMs, onStored = () => {} }: { timeoutMs?: numb
       expect(await reconcileCloudSave(W, "c1", async () => takeCloud(), tab)).toBeUndefined();
       await settle();
       return xpOf(await tab.store.read(W));
+    },
+    canResume: () => canResume(W, tab),
+    /** What a page reload does: it plays on from the disk if it can, and opens the world like any other time if not. */
+    async reload() {
+      await this.replaceTab();
+      return (await this.canResume()) ? this.here() : this.reopen();
     },
     async tryToOpen() {
       return reconcileCloudSave(W, "c1", async () => false, tab);
@@ -352,6 +372,41 @@ describe("a reset that fails after the game was left", () => {
     await answerAll();
     expect(account.xp).toBe(80);
   });
+
+  test("also if the queue got to that save while the reset was still under way", async () => {
+    const device = await openDevice();
+    const { play, uploads, disk, account, answerAll } = device;
+    const game = play(73);
+    await game.saveAt(74);
+    await game.saveAt(80);
+    disk.failing = true;
+    disk.slow = true;
+    await game.reset();
+    await game.quit();
+    await uploads[0].answer(); // it's the next one's turn, and the world is being reset
+    disk.slow = false;
+    await disk.go();
+    disk.failing = false;
+    await answerAll();
+    expect(account.xp).toBe(80);
+  });
+});
+
+describe("a reset that fails before anything was saved here", () => {
+  test("uploads nothing: without a stamp, it would come back as another device's save", async () => {
+    const device = await openDevice();
+    const { play, uploads, disk } = device;
+    const game = play(73);
+    disk.failing = true;
+    await game.reset();
+    disk.failing = false;
+    for (const upload of uploads) {
+      upload.store();
+      await upload.lose();
+    }
+    await game.quit(75);
+    expect(await reopen(device)).toEqual(opensWith(75));
+  });
 });
 
 describe("an upload whose answer is lost", () => {
@@ -496,6 +551,137 @@ describe("when there is no room to note where a save belongs", () => {
     net.online = true;
     await replaceTab();
     expect(await reopen(device)).toEqual(opensWith(120));
+  });
+
+  test("nor is a number given twice by the next tab", async () => {
+    const device = await openDevice();
+    const { play, uploads, disk, notes, replaceTab } = device;
+    const game = play(73);
+    await game.saveAt(74);
+    await uploads[0].answer();
+    notes.failing = true;
+    await game.saveAt(80);
+    await uploads[1].answer();
+    await replaceTab();
+    expect(await reopen(device)).toEqual(opensWith(80));
+    disk.failing = true;
+    await play(80).saveAt(110);
+    uploads[2].store();
+    await replaceTab();
+    disk.failing = false;
+    expect(await reopen(device)).toEqual(opensWith(110));
+  });
+
+  test("a reset still stands once there is room again", async () => {
+    const device = await openDevice();
+    const { play, notes } = device;
+    const game = play(73);
+    notes.failing = true;
+    await game.saveAt(74);
+    notes.failing = false;
+    await game.saveAt(75);
+    await game.reset();
+    await game.quit();
+    expect(await reopen(device)).toEqual(opensWith(null));
+  });
+
+  test("not even which device this is, what was played on here isn't taken for another's", async () => {
+    const device = await openDevice();
+    const { play, uploads, net, notes, replaceTab } = device;
+    notes.failing = true; // from the first save on
+    const game = play(73);
+    await game.saveAt(80);
+    uploads[0].store();
+    await uploads[0].lose();
+    net.online = false;
+    await game.saveAt(120);
+    await uploads.at(-1)!.lose();
+    net.online = true;
+    await replaceTab();
+    expect(await reopen(device)).toEqual(opensWith(120));
+  });
+
+  for (const { clock, step } of [
+    { clock: "stands still", step: 0 },
+    { clock: "is set back", step: -3_600_000 }
+  ]) {
+    test(`and the clock ${clock}, a later save still counts as later`, async () => {
+      let time = Date.now();
+      const now = spyOn(Date, "now").mockImplementation(() => time);
+      try {
+        const device = await openDevice();
+        const { play, uploads, disk, notes, replaceTab } = device;
+        const game = play(73);
+        await game.saveAt(74);
+        await uploads[0].answer();
+        notes.failing = true;
+        await game.saveAt(80);
+        await uploads[1].answer();
+        disk.failing = true;
+        time += step;
+        await game.saveAt(110);
+        uploads[2].store();
+        await replaceTab();
+        disk.failing = false;
+        expect(await reopen(device)).toEqual(opensWith(110));
+      } finally {
+        now.mockRestore();
+      }
+    });
+  }
+});
+
+describe("a page reload", () => {
+  test("plays on from this device, without asking the account", async () => {
+    const device = await openDevice();
+    const { play, uploads } = device;
+    const game = play(73);
+    await game.saveAt(74);
+    await uploads[0].answer();
+    game.hide(75);
+    await device.replaceTab();
+    expect(await device.canResume()).toBe(true);
+    expect(await device.here()).toBe(75);
+  });
+
+  for (const answered of [true, false]) {
+    test(`opens with the account's save if the disk refused it (${answered ? "answered" : "unanswered"})`, async () => {
+      const device = await openDevice();
+      const { play, uploads, disk, account, answerAll } = device;
+      const game = play(73);
+      await game.saveAt(74);
+      await uploads[0].answer();
+      disk.failing = true;
+      await game.saveAt(110);
+      if (answered) await uploads[1].answer();
+      else uploads[1].store();
+      const reloading = device.reload();
+      disk.failing = false;
+      expect(await reloading).toBe(110);
+      await play(110).saveAt(111);
+      await answerAll();
+      expect(account.xp).toBe(111);
+    });
+  }
+
+  test("offline, doesn't make what is played on from an older save a successor of the account's", async () => {
+    const device = await openDevice();
+    const { play, uploads, disk, net, account, answerAll } = device;
+    const game = play(73);
+    await game.saveAt(74);
+    await uploads[0].answer();
+    disk.failing = true;
+    await game.saveAt(110);
+    uploads[1].store();
+    net.online = false;
+    const reloading = device.reload();
+    disk.failing = false;
+    expect(await reloading).toBe(74);
+    net.online = true;
+    await play(74).saveAt(76);
+    await answerAll();
+    expect(account.xp).toBe(110);
+    expect(await reopen(device, "the account's")).toEqual(asksAndOpensWith(110));
   });
 });
 
@@ -678,23 +864,26 @@ describe("in any order of events", () => {
 
     let at = 73;
     let game = device.play(at);
-    const reopen = async () => {
+    const reopen = async (reloaded = false) => {
       if (!net.online && chance(0.5)) net.online = true;
       const here = await device.here();
       const asked = { times: 0, took: false };
       if (here === null && !net.online && (await device.tryToOpen())) net.online = true; // blocked, until there is a connection
       const there = account.xp;
-      const opened = await device.reopen(() => {
+      const resumed = reloaded && (await device.canResume());
+      const choose = () => {
         asked.times += 1;
         asked.took = chance(0.5);
         if (!asked.took) givenUp.add(there);
         return asked.took;
-      });
+      };
+      const opened = resumed ? here : await device.reopen(choose);
       story.push(
-        `opens ${net.online ? "" : "offline "}with ${opened} (here ${here}, account ${there}${asked.times ? `, asked: ${asked.took ? "took the account's" : "kept this one"}` : ""})`
+        `${resumed ? "resumes" : "opens"} ${net.online ? "" : "offline "}with ${opened} (here ${here}, account ${there}${asked.times ? `, asked: ${asked.took ? "took the account's" : "kept this one"}` : ""})`
       );
       if (asked.times && !trouble && !others) fail("asked the player for no reason");
-      if (net.online && !replaces(opened, there)) fail(`dropped the account's ${there}`);
+      // A page reload doesn't look: then the uploads that follow are what must not replace it.
+      if (net.online && !resumed && !replaces(opened, there)) fail(`dropped the account's ${there}`);
       const news = [...parents.keys()].some((save) => !known.has(save) && contains(there, save));
       if (here !== null && !contains(opened, here)) {
         if (!asked.took && !(opened === there && news) && !givenUp.has(here)) fail(`dropped ${here}, which was here`);
@@ -733,7 +922,7 @@ describe("in any order of events", () => {
         if (flushed) game.hide(advance());
         await device.replaceTab();
         if (!net.online) trouble = true;
-        await reopen();
+        await reopen(chance(0.5));
       },
       async () => {
         if (!chance(0.4)) return;
