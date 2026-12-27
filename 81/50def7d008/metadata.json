@@ -1,0 +1,23 @@
+{
+  "cli_version": "0.7.5",
+  "checkpoint_id": "8150def7d008",
+  "strategy": "manual-commit",
+  "branch": "fix/online-recovery",
+  "checkpoints_count": 1,
+  "files_touched": null,
+  "sessions": [
+    {
+      "metadata": "/81/50def7d008/0/metadata.json",
+      "transcript": "/81/50def7d008/0/full.jsonl",
+      "content_hash": "/81/50def7d008/0/content_hash.txt",
+      "prompt": "/81/50def7d008/0/prompt.txt"
+    }
+  ],
+  "token_usage": {
+    "input_tokens": 1138,
+    "cache_creation_tokens": 5079739,
+    "cache_read_tokens": 122723863,
+    "output_tokens": 968864,
+    "api_call_count": 523
+  }
+}
